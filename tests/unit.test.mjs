@@ -1,0 +1,112 @@
+import assert from "node:assert/strict";
+import { STRINGS, translate } from "../js/i18n.js";
+import {
+  clampTrim,
+  clampAllTransitions,
+  clampTransitionOut,
+  maxTransitionDuration,
+  incomingFadeDuration,
+  playbackStartAfterFade,
+  escapeHtml,
+  resolveLang,
+} from "../js/logic.js";
+
+const results = [];
+function check(name, fn) {
+  try {
+    fn();
+    results.push({ name, passed: true });
+  } catch (error) {
+    results.push({ name, passed: false, error: String(error.message || error) });
+  }
+}
+
+check("clampTrim keeps a valid window inside the clip duration", () => {
+  assert.deepEqual(clampTrim(10, 1, 8), { trimStart: 1, trimEnd: 8 });
+  const tooWide = clampTrim(5, -2, 99);
+  assert.equal(tooWide.trimStart, 0);
+  assert.equal(tooWide.trimEnd, 5);
+  const inverted = clampTrim(4, 3.95, 3.2);
+  assert.ok(inverted.trimEnd - inverted.trimStart >= 0.1 - 1e-9);
+  assert.ok(inverted.trimStart >= 0);
+  assert.ok(inverted.trimEnd <= 4);
+});
+
+check("fade duration cannot exceed half of either neighbouring clip or 2 seconds", () => {
+  const a = { trimStart: 0, trimEnd: 6, transitionOut: 5 };
+  const b = { trimStart: 0, trimEnd: 1.2, transitionOut: 0 };
+  assert.equal(maxTransitionDuration(a, b), 0.6);
+  assert.equal(clampTransitionOut(a, b), 0.6);
+  assert.equal(maxTransitionDuration(a, null), 0);
+});
+
+check("re-clamping after trim or reorder clears a fade on the last clip", () => {
+  const clips = [
+    { trimStart: 0, trimEnd: 4, transitionOut: 1.5 },
+    { trimStart: 0, trimEnd: 4, transitionOut: 1.2 },
+  ];
+  clampAllTransitions(clips);
+  assert.equal(clips[0].transitionOut, 1.5);
+  assert.equal(clips[1].transitionOut, 0);
+
+  clips[0].trimEnd = 1.4;
+  clampAllTransitions(clips);
+  assert.equal(clips[0].transitionOut, 0.7);
+
+  clips.reverse();
+  clampAllTransitions(clips);
+  assert.equal(clips[1].transitionOut, 0);
+});
+
+check("playback after a crossfade starts past the incoming overlap", () => {
+  const clips = [
+    { trimStart: 0, trimEnd: 5, transitionOut: 1.2 },
+    { trimStart: 0.5, trimEnd: 4.5, transitionOut: 0 },
+  ];
+  const fade = incomingFadeDuration(clips, 1);
+  assert.equal(fade, 1.2);
+  assert.equal(playbackStartAfterFade(clips[1], fade), 1.7);
+  assert.equal(playbackStartAfterFade(clips[1], 99), clips[1].trimEnd);
+  assert.equal(playbackStartAfterFade(clips[0], 0), 0);
+});
+
+check("escapeHtml neutralises markup in file names and overlay text", () => {
+  assert.equal(
+    escapeHtml(`<img src=x onerror=alert(1)>"'&`),
+    "&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;"
+  );
+  assert.equal(escapeHtml(""), "");
+});
+
+check("language priority is query, then storage, then navigator", () => {
+  assert.equal(resolveLang({ search: "?lang=en", stored: "es", navigatorLanguage: "es-ES" }), "en");
+  assert.equal(resolveLang({ search: "?lang=es", stored: "en", navigatorLanguage: "en-GB" }), "es");
+  assert.equal(resolveLang({ search: "", stored: "en", navigatorLanguage: "es-ES" }), "en");
+  assert.equal(resolveLang({ search: "", stored: null, navigatorLanguage: "en-GB" }), "en");
+  assert.equal(resolveLang({ search: "", stored: null, navigatorLanguage: "en" }), "en");
+  assert.equal(resolveLang({ search: "", stored: null, navigatorLanguage: "es-ES" }), "es");
+  assert.equal(resolveLang({ search: "", stored: null, navigatorLanguage: "fr-FR" }), "es");
+  assert.equal(resolveLang({ search: "?lang=de", stored: "nope", navigatorLanguage: "pt-BR" }), "es");
+});
+
+check("Spanish and English dictionaries share the same keys", () => {
+  const esKeys = Object.keys(STRINGS.es).sort();
+  const enKeys = Object.keys(STRINGS.en).sort();
+  assert.deepEqual(enKeys, esKeys);
+  for (const key of esKeys) {
+    assert.ok(STRINGS.es[key], `missing Spanish string for ${key}`);
+    assert.ok(STRINGS.en[key], `missing English string for ${key}`);
+  }
+  assert.equal(translate("es", "export.cancelled"), "Exportación cancelada");
+  assert.equal(translate("en", "export.cancelled"), "Export cancelled");
+  assert.equal(translate("en", "import.readError", { name: "clip.mp4" }), 'Could not read "clip.mp4". Try another file.');
+});
+
+const failures = results.filter((item) => !item.passed);
+for (const item of results) console.log((item.passed ? "PASS " : "FAIL ") + item.name);
+if (failures.length) {
+  console.error(failures.map((item) => item.name + ": " + item.error).join("\n"));
+  process.exitCode = 1;
+} else {
+  console.log(results.length + " unit tests passed.");
+}
