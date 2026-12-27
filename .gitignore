@@ -1,0 +1,7 @@
+node_modules/
+playwright-report/
+test-results/
+.playwright/
+.DS_Store
+tests/fixtures/*.mp4
+tests/fixtures/*.webm

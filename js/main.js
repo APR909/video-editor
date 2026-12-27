@@ -4,6 +4,11 @@ import {
   CanvasSource, AudioBufferSource, VideoSampleSink, AudioSampleSink,
   Quality, getFirstEncodableVideoCodec, getFirstEncodableAudioCodec,
 } from "./vendor/mediabunny.min.mjs";
+import {
+  MEDIA_TIMEOUT_MS, clampTrim, clampAllTransitions, maxTransitionDuration,
+  incomingFadeDuration, playbackStartAfterFade, resolveLang, isAbortError,
+} from "./logic.js";
+import { STORAGE_KEY, translate } from "./i18n.js";
 
 // ============================================================
 // STATE
@@ -17,6 +22,11 @@ let activeClipIndex = -1;
 let isPlaying = false;
 let isSeeking = false;
 let rafId = null;
+let currentLang = "es";
+let fileErrorState = null; // { key, vars }
+let exportStatusKey = "";
+let exportAbort = null;
+let outputRef = null;
 
 // ============================================================
 // DOM refs
@@ -54,10 +64,181 @@ const filterBrightnessEl = document.getElementById("filter-brightness");
 const filterContrastEl = document.getElementById("filter-contrast");
 const filterSaturateEl = document.getElementById("filter-saturate");
 
+const btnExport = document.getElementById("btn-export");
+const btnCancelExport = document.getElementById("btn-cancel-export");
+const exportStatusEl = document.getElementById("export-status");
+const exportProgressWrap = document.getElementById("export-progress-wrap");
+const exportProgressBar = document.getElementById("export-progress-bar");
+
+function t(key, vars) {
+  return translate(currentLang, key, vars);
+}
+
+function readStoredLang() {
+  try { return localStorage.getItem(STORAGE_KEY); } catch { return null; }
+}
+
+function persistLang(lang) {
+  try { localStorage.setItem(STORAGE_KEY, lang); } catch { /* ignore quota / private mode */ }
+}
+
+function applyStaticI18n() {
+  document.documentElement.lang = currentLang;
+  document.title = t("meta.title");
+  const desc = document.querySelector('meta[name="description"]');
+  if (desc) desc.setAttribute("content", t("meta.description"));
+
+  document.querySelectorAll("[data-i18n]").forEach((node) => {
+    node.textContent = t(node.getAttribute("data-i18n"));
+  });
+  document.querySelectorAll("[data-i18n-aria]").forEach((node) => {
+    node.setAttribute("aria-label", t(node.getAttribute("data-i18n-aria")));
+  });
+  document.querySelectorAll("[data-lang-btn]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.langBtn === currentLang));
+  });
+
+  btnPlay.setAttribute("aria-label", t(isPlaying ? "preview.pause" : "preview.play"));
+  if (fileErrorState) {
+    fileError.textContent = t(fileErrorState.key, fileErrorState.vars);
+  }
+  if (exportStatusKey) {
+    exportStatusEl.textContent = t(exportStatusKey);
+  }
+}
+
+function setLang(next, { persist = true, updateUrl = false } = {}) {
+  if (next !== "es" && next !== "en") return;
+  currentLang = next;
+  if (persist) persistLang(next);
+  if (updateUrl) {
+    try {
+      const url = new URL(location.href);
+      url.searchParams.set("lang", next);
+      history.replaceState(null, "", url);
+    } catch { /* ignore malformed URLs */ }
+  }
+  applyStaticI18n();
+  if (clips.length) renderTimeline();
+  if (overlays.length) renderOverlays();
+}
+
+function showFileError(key, vars) {
+  fileErrorState = { key, vars };
+  fileError.textContent = t(key, vars);
+  fileError.classList.remove("hidden");
+}
+
+function refreshPreviewIfPaused() {
+  if (!clips.length || isPlaying || activeClipIndex < 0) return;
+  drawCurrentFrame();
+}
+
+function svgIcon(paths, size = 14) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", String(size));
+  svg.setAttribute("height", String(size));
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("stroke", "currentColor");
+  svg.setAttribute("stroke-width", "2");
+  svg.setAttribute("aria-hidden", "true");
+  paths.forEach((d) => {
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", d);
+    svg.appendChild(path);
+  });
+  return svg;
+}
+
+function waitForMediaEvent(media, eventName, timeoutMs = MEDIA_TIMEOUT_MS) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, arg) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn(arg);
+    };
+    const onOk = () => finish(resolve);
+    const onErr = () => finish(reject, new Error("media error"));
+    const timer = setTimeout(() => finish(reject, new Error("media timeout")), timeoutMs);
+    const cleanup = () => {
+      clearTimeout(timer);
+      media.removeEventListener(eventName, onOk);
+      media.removeEventListener("error", onErr);
+    };
+    media.addEventListener(eventName, onOk, { once: true });
+    media.addEventListener("error", onErr, { once: true });
+  });
+}
+
+async function waitForMetadata(media) {
+  if (media.readyState >= 1) return;
+  await waitForMediaEvent(media, "loadedmetadata");
+}
+
+async function ensureFrameReady(media) {
+  if (media.readyState >= 2) return;
+  await waitForMediaEvent(media, "loadeddata");
+}
+
+async function seekMedia(media, time) {
+  const target = Math.max(0, Number(time) || 0);
+  const alreadyThere = media.readyState >= 1 && Math.abs((media.currentTime || 0) - target) < 0.001;
+  if (!alreadyThere) {
+    const pending = waitForMediaEvent(media, "seeked");
+    media.currentTime = target;
+    await pending;
+  } else if (target === 0 && media.readyState < 2) {
+    // Nudge the decoder so a paused first frame is available to canvas.
+    try {
+      await media.play();
+      media.pause();
+    } catch { /* preview can still wait for loadeddata */ }
+  }
+  await ensureFrameReady(media);
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) {
+    const err = new Error("Export cancelled");
+    err.name = "AbortError";
+    throw err;
+  }
+}
+
+// ============================================================
+// LANGUAGE SWITCHER
+// ============================================================
+currentLang = resolveLang({
+  search: location.search,
+  stored: readStoredLang(),
+  navigatorLanguage: navigator.language,
+});
+if (new URLSearchParams(location.search).get("lang") === currentLang) persistLang(currentLang);
+applyStaticI18n();
+
+document.querySelector(".langs")?.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-lang-btn]");
+  if (!button) return;
+  setLang(button.dataset.langBtn, { persist: true, updateUrl: true });
+});
+
 // ============================================================
 // IMPORT
 // ============================================================
-dropzone.addEventListener("click", () => fileInput.click());
+function openFilePicker() {
+  fileInput.click();
+}
+
+dropzone.addEventListener("click", openFilePicker);
+dropzone.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    openFilePicker();
+  }
+});
 fileInput.addEventListener("change", () => {
   if (fileInput.files.length) importFiles([...fileInput.files]);
   fileInput.value = "";
@@ -71,10 +252,12 @@ fileInput.addEventListener("change", () => {
 dropzone.addEventListener("drop", (e) => {
   const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("video/"));
   if (files.length) importFiles(files);
+  else if (e.dataTransfer.files.length) showFileError("import.fileError");
 });
 
 async function importFiles(files) {
   fileError.classList.add("hidden");
+  fileErrorState = null;
   loadingNote.classList.remove("hidden");
 
   for (const file of files) {
@@ -88,7 +271,6 @@ async function importFiles(files) {
       const width = await videoTrack.getDisplayWidth();
       const height = await videoTrack.getDisplayHeight();
 
-      // thumbnail — a bit into the clip so it's rarely a black opening frame
       const thumbSink = new CanvasSink(videoTrack, { width: 160 });
       const thumbT = Math.min(duration * 0.1, 1);
       const thumbResult = await thumbSink.getCanvas(thumbT);
@@ -105,8 +287,8 @@ async function importFiles(files) {
         transitionOut: 0,
       });
     } catch (err) {
-      fileError.textContent = `No se ha podido leer "${file.name}". Prueba con otro archivo.`;
-      fileError.classList.remove("hidden");
+      console.error(err);
+      showFileError("import.readError", { name: file.name });
     }
   }
 
@@ -116,6 +298,7 @@ async function importFiles(files) {
     previewPanel.classList.remove("hidden");
     fxPanel.classList.remove("hidden");
     exportPanel.classList.remove("hidden");
+    clampAllTransitions(clips);
     renderTimeline();
     resetPlayhead();
   }
@@ -140,101 +323,171 @@ function getTotalDuration() {
   return Math.max(0, total);
 }
 
+function afterTimelineMutation({ reset = true } = {}) {
+  clampAllTransitions(clips);
+  renderTimeline();
+  if (!clips.length) {
+    [timelinePanel, previewPanel, fxPanel, exportPanel].forEach((p) => p.classList.add("hidden"));
+    return;
+  }
+  if (reset) resetPlayhead();
+  else updateTotalDuration();
+}
+
 function renderTimeline() {
-  clipListEl.innerHTML = "";
+  clipListEl.replaceChildren();
   clips.forEach((clip, i) => {
     const row = document.createElement("div");
     row.className = "clip-row";
-    row.innerHTML = `
-      <img class="clip-thumb" src="${clip.thumbUrl}" alt="">
-      <div class="clip-info">
-        <p class="clip-name">${clip.file.name}</p>
-        <div class="clip-trim">
-          <input type="number" class="trim-start" min="0" step="0.1" value="${clip.trimStart.toFixed(1)}">
-          <span>→</span>
-          <input type="number" class="trim-end" min="0" step="0.1" value="${clip.trimEnd.toFixed(1)}">
-          <span>de ${formatTime(clip.duration)}</span>
-        </div>
-        <div class="clip-audio">
-          <button class="btn-mute ${clip.muted ? "is-muted" : ""}" title="${clip.muted ? "Activar sonido" : "Silenciar"}">
-            <svg class="icon-vol-on" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 5V4L8 9H4z"/><path d="M16 8a5 5 0 0 1 0 8M18.5 5.5a9 9 0 0 1 0 13"/></svg>
-            <svg class="icon-vol-off" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 9v6h4l5 5V4L8 9H4z"/><path d="M17 9l5 6M22 9l-5 6"/></svg>
-          </button>
-          <input type="range" class="clip-volume" min="0" max="1" step="0.05" value="${clip.volume}" ${clip.muted ? "disabled" : ""}>
-        </div>
-        ${i < clips.length - 1 ? `
-        <div class="clip-transition">
-          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h4l3-7 4 14 3-7h2"/></svg>
-          <input type="range" class="clip-trans" min="0" max="${Math.min(2, (clip.trimEnd - clip.trimStart) / 2, ((clips[i+1]?.trimEnd - clips[i+1]?.trimStart) || 2) / 2).toFixed(2)}" step="0.1" value="${clip.transitionOut}">
-          <span class="trans-value mono">${clip.transitionOut.toFixed(1)}s</span>
-        </div>` : ""}
-      </div>
-      <div class="clip-actions">
-        <button class="btn-up" title="Mover arriba" ${i === 0 ? "disabled" : ""}>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 19V5M5 12l7-7 7 7"/></svg>
-        </button>
-        <button class="btn-down" title="Mover abajo" ${i === clips.length - 1 ? "disabled" : ""}>
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12l7 7 7-7"/></svg>
-        </button>
-        <button class="btn-remove danger" title="Quitar clip">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6"/></svg>
-        </button>
-      </div>
-    `;
 
-    row.querySelector(".trim-start").addEventListener("change", (e) => {
-      const v = Math.max(0, Math.min(clip.duration - 0.1, parseFloat(e.target.value) || 0));
-      clip.trimStart = Math.min(v, clip.trimEnd - 0.1);
+    const thumb = document.createElement("img");
+    thumb.className = "clip-thumb";
+    thumb.src = clip.thumbUrl;
+    thumb.alt = "";
+
+    const info = document.createElement("div");
+    info.className = "clip-info";
+
+    const name = document.createElement("p");
+    name.className = "clip-name";
+    name.textContent = clip.file.name;
+
+    const trim = document.createElement("div");
+    trim.className = "clip-trim";
+    const trimStart = document.createElement("input");
+    trimStart.type = "number";
+    trimStart.className = "trim-start";
+    trimStart.min = "0";
+    trimStart.step = "0.1";
+    trimStart.value = clip.trimStart.toFixed(1);
+    trimStart.setAttribute("aria-label", t("timeline.trimStart"));
+    const arrow = document.createElement("span");
+    arrow.textContent = "→";
+    const trimEnd = document.createElement("input");
+    trimEnd.type = "number";
+    trimEnd.className = "trim-end";
+    trimEnd.min = "0";
+    trimEnd.step = "0.1";
+    trimEnd.value = clip.trimEnd.toFixed(1);
+    trimEnd.setAttribute("aria-label", t("timeline.trimEnd"));
+    const ofDur = document.createElement("span");
+    ofDur.textContent = t("timeline.of", { time: formatTime(clip.duration) });
+    trim.append(trimStart, arrow, trimEnd, ofDur);
+
+    const audio = document.createElement("div");
+    audio.className = "clip-audio";
+    const muteBtn = document.createElement("button");
+    muteBtn.type = "button";
+    muteBtn.className = `btn-mute ${clip.muted ? "is-muted" : ""}`;
+    muteBtn.title = clip.muted ? t("timeline.unmute") : t("timeline.mute");
+    muteBtn.setAttribute("aria-label", muteBtn.title);
+    const volOn = svgIcon(["M4 9v6h4l5 5V4L8 9H4z", "M16 8a5 5 0 0 1 0 8M18.5 5.5a9 9 0 0 1 0 13"]);
+    volOn.classList.add("icon-vol-on");
+    const volOff = svgIcon(["M4 9v6h4l5 5V4L8 9H4z", "M17 9l5 6M22 9l-5 6"]);
+    volOff.classList.add("icon-vol-off");
+    muteBtn.append(volOn, volOff);
+    const volume = document.createElement("input");
+    volume.type = "range";
+    volume.className = "clip-volume";
+    volume.min = "0";
+    volume.max = "1";
+    volume.step = "0.05";
+    volume.value = String(clip.volume);
+    volume.disabled = clip.muted;
+    volume.setAttribute("aria-label", t("timeline.volume"));
+    audio.append(muteBtn, volume);
+
+    info.append(name, trim, audio);
+
+    if (i < clips.length - 1) {
+      const trans = document.createElement("div");
+      trans.className = "clip-transition";
+      trans.appendChild(svgIcon(["M4 12h4l3-7 4 14 3-7h2"]));
+      const transEl = document.createElement("input");
+      transEl.type = "range";
+      transEl.className = "clip-trans";
+      transEl.min = "0";
+      transEl.max = maxTransitionDuration(clip, clips[i + 1]).toFixed(2);
+      transEl.step = "0.1";
+      transEl.value = String(clip.transitionOut || 0);
+      transEl.setAttribute("aria-label", t("timeline.transition"));
+      const transValue = document.createElement("span");
+      transValue.className = "trans-value mono";
+      transValue.textContent = `${(clip.transitionOut || 0).toFixed(1)}s`;
+      trans.append(transEl, transValue);
+      info.appendChild(trans);
+
+      transEl.addEventListener("input", (e) => {
+        clip.transitionOut = parseFloat(e.target.value) || 0;
+        clampAllTransitions(clips);
+        e.target.value = String(clip.transitionOut);
+        transValue.textContent = `${clip.transitionOut.toFixed(1)}s`;
+        updateTotalDuration();
+      });
+    }
+
+    const actions = document.createElement("div");
+    actions.className = "clip-actions";
+    const up = document.createElement("button");
+    up.type = "button";
+    up.className = "btn-up";
+    up.title = t("timeline.moveUp");
+    up.setAttribute("aria-label", up.title);
+    up.disabled = i === 0;
+    up.appendChild(svgIcon(["M12 19V5M5 12l7-7 7 7"], 15));
+    const down = document.createElement("button");
+    down.type = "button";
+    down.className = "btn-down";
+    down.title = t("timeline.moveDown");
+    down.setAttribute("aria-label", down.title);
+    down.disabled = i === clips.length - 1;
+    down.appendChild(svgIcon(["M12 5v14M5 12l7 7 7-7"], 15));
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "btn-remove danger";
+    remove.title = t("timeline.remove");
+    remove.setAttribute("aria-label", remove.title);
+    remove.appendChild(svgIcon(["M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6"], 15));
+    actions.append(up, down, remove);
+
+    row.append(thumb, info, actions);
+
+    trimStart.addEventListener("change", (e) => {
+      const next = clampTrim(clip.duration, parseFloat(e.target.value) || 0, clip.trimEnd);
+      clip.trimStart = Math.min(next.trimStart, clip.trimEnd - 0.1);
       e.target.value = clip.trimStart.toFixed(1);
-      updateTotalDuration();
-      resetPlayhead();
+      afterTimelineMutation();
     });
-    row.querySelector(".trim-end").addEventListener("change", (e) => {
-      const v = Math.max(0.1, Math.min(clip.duration, parseFloat(e.target.value) || clip.duration));
-      clip.trimEnd = Math.max(v, clip.trimStart + 0.1);
+    trimEnd.addEventListener("change", (e) => {
+      const next = clampTrim(clip.duration, clip.trimStart, parseFloat(e.target.value) || clip.duration);
+      clip.trimEnd = Math.max(next.trimEnd, clip.trimStart + 0.1);
       e.target.value = clip.trimEnd.toFixed(1);
-      updateTotalDuration();
-      resetPlayhead();
+      afterTimelineMutation();
     });
-    row.querySelector(".btn-up").addEventListener("click", () => {
+    up.addEventListener("click", () => {
       if (i === 0) return;
       [clips[i - 1], clips[i]] = [clips[i], clips[i - 1]];
-      renderTimeline();
-      resetPlayhead();
+      afterTimelineMutation();
     });
-    row.querySelector(".btn-down").addEventListener("click", () => {
+    down.addEventListener("click", () => {
       if (i === clips.length - 1) return;
       [clips[i + 1], clips[i]] = [clips[i], clips[i + 1]];
-      renderTimeline();
-      resetPlayhead();
+      afterTimelineMutation();
     });
-    row.querySelector(".btn-remove").addEventListener("click", () => {
+    remove.addEventListener("click", () => {
       URL.revokeObjectURL(clip.objectUrl);
       clips.splice(i, 1);
-      renderTimeline();
-      if (!clips.length) {
-        [timelinePanel, previewPanel, fxPanel, exportPanel].forEach((p) => p.classList.add("hidden"));
-      } else {
-        resetPlayhead();
-      }
+      afterTimelineMutation();
     });
-    row.querySelector(".btn-mute").addEventListener("click", () => {
+    muteBtn.addEventListener("click", () => {
       clip.muted = !clip.muted;
       renderTimeline();
       applyActiveClipVolume();
     });
-    row.querySelector(".clip-volume").addEventListener("input", (e) => {
+    volume.addEventListener("input", (e) => {
       clip.volume = parseFloat(e.target.value);
       applyActiveClipVolume();
     });
-    const transEl = row.querySelector(".clip-trans");
-    if (transEl) {
-      transEl.addEventListener("input", (e) => {
-        clip.transitionOut = parseFloat(e.target.value);
-        row.querySelector(".trans-value").textContent = `${clip.transitionOut.toFixed(1)}s`;
-        updateTotalDuration();
-      });
-    }
 
     clipListEl.appendChild(row);
   });
@@ -254,43 +507,87 @@ function updateTotalDuration() {
 btnAddOverlay.addEventListener("click", () => {
   overlays.push({
     id: nextOverlayId++,
-    text: "Texto",
+    text: t("overlay.default"),
     start: 0,
     end: Math.min(3, getTotalDuration() || 3),
     color: "#ffffff",
     position: "bottom",
   });
   renderOverlays();
+  refreshPreviewIfPaused();
 });
 
 function renderOverlays() {
-  overlayListEl.innerHTML = "";
+  overlayListEl.replaceChildren();
   overlays.forEach((ov) => {
     const row = document.createElement("div");
     row.className = "overlay-row";
-    row.innerHTML = `
-      <input type="text" class="ov-text" value="${ov.text.replace(/"/g, "&quot;")}" placeholder="Texto del rótulo">
-      <input type="number" class="ov-start" min="0" step="0.1" value="${ov.start.toFixed(1)}" title="Inicio (s)">
-      <span class="mono" style="color:var(--ink-soft);font-size:0.75rem;">→</span>
-      <input type="number" class="ov-end" min="0" step="0.1" value="${ov.end.toFixed(1)}" title="Fin (s)">
-      <select class="ov-position">
-        <option value="top" ${ov.position === "top" ? "selected" : ""}>Arriba</option>
-        <option value="center" ${ov.position === "center" ? "selected" : ""}>Centro</option>
-        <option value="bottom" ${ov.position === "bottom" ? "selected" : ""}>Abajo</option>
-      </select>
-      <input type="color" class="ov-color" value="${ov.color}">
-      <button class="overlay-remove" title="Quitar rótulo">
-        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
-    `;
-    row.querySelector(".ov-text").addEventListener("input", (e) => { ov.text = e.target.value; });
-    row.querySelector(".ov-start").addEventListener("change", (e) => { ov.start = Math.max(0, parseFloat(e.target.value) || 0); });
-    row.querySelector(".ov-end").addEventListener("change", (e) => { ov.end = Math.max(ov.start + 0.1, parseFloat(e.target.value) || ov.start + 1); });
-    row.querySelector(".ov-position").addEventListener("change", (e) => { ov.position = e.target.value; });
-    row.querySelector(".ov-color").addEventListener("input", (e) => { ov.color = e.target.value; });
-    row.querySelector(".overlay-remove").addEventListener("click", () => {
+
+    const text = document.createElement("input");
+    text.type = "text";
+    text.className = "ov-text";
+    text.value = ov.text;
+    text.placeholder = t("overlay.placeholder");
+
+    const start = document.createElement("input");
+    start.type = "number";
+    start.className = "ov-start";
+    start.min = "0";
+    start.step = "0.1";
+    start.value = ov.start.toFixed(1);
+    start.title = t("overlay.start");
+    start.setAttribute("aria-label", t("overlay.start"));
+
+    const arrow = document.createElement("span");
+    arrow.className = "mono";
+    arrow.style.color = "var(--ink-soft)";
+    arrow.style.fontSize = "0.75rem";
+    arrow.textContent = "→";
+
+    const end = document.createElement("input");
+    end.type = "number";
+    end.className = "ov-end";
+    end.min = "0";
+    end.step = "0.1";
+    end.value = ov.end.toFixed(1);
+    end.title = t("overlay.end");
+    end.setAttribute("aria-label", t("overlay.end"));
+
+    const position = document.createElement("select");
+    position.className = "ov-position";
+    [["top", "overlay.top"], ["center", "overlay.center"], ["bottom", "overlay.bottom"]].forEach(([value, key]) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = t(key);
+      if (ov.position === value) option.selected = true;
+      position.appendChild(option);
+    });
+
+    const color = document.createElement("input");
+    color.type = "color";
+    color.className = "ov-color";
+    color.value = ov.color;
+    color.title = t("overlay.color");
+    color.setAttribute("aria-label", t("overlay.color"));
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "overlay-remove";
+    remove.title = t("overlay.remove");
+    remove.setAttribute("aria-label", remove.title);
+    remove.appendChild(svgIcon(["M18 6 6 18M6 6l12 12"]));
+
+    row.append(text, start, arrow, end, position, color, remove);
+
+    text.addEventListener("input", (e) => { ov.text = e.target.value; refreshPreviewIfPaused(); });
+    start.addEventListener("change", (e) => { ov.start = Math.max(0, parseFloat(e.target.value) || 0); refreshPreviewIfPaused(); });
+    end.addEventListener("change", (e) => { ov.end = Math.max(ov.start + 0.1, parseFloat(e.target.value) || ov.start + 1); refreshPreviewIfPaused(); });
+    position.addEventListener("change", (e) => { ov.position = e.target.value; refreshPreviewIfPaused(); });
+    color.addEventListener("input", (e) => { ov.color = e.target.value; refreshPreviewIfPaused(); });
+    remove.addEventListener("click", () => {
       overlays = overlays.filter((o) => o.id !== ov.id);
       renderOverlays();
+      refreshPreviewIfPaused();
     });
     overlayListEl.appendChild(row);
   });
@@ -316,9 +613,13 @@ function applyPreset(name) {
 
 filterPresetEl.addEventListener("change", () => {
   if (filterPresetEl.value !== "custom") applyPreset(filterPresetEl.value);
+  refreshPreviewIfPaused();
 });
 [filterBrightnessEl, filterContrastEl, filterSaturateEl].forEach((el) => {
-  el.addEventListener("input", () => { filterPresetEl.value = "custom"; });
+  el.addEventListener("input", () => {
+    filterPresetEl.value = "custom";
+    refreshPreviewIfPaused();
+  });
 });
 
 function getCanvasFilter() {
@@ -371,29 +672,37 @@ function resetPlayhead() {
   activeClipIndex = -1;
   iconPlay.classList.remove("hidden");
   iconPause.classList.add("hidden");
+  btnPlay.setAttribute("aria-label", t("preview.play"));
   cancelAnimationFrame(rafId);
   seekEl.value = 0;
   timeCurrentEl.textContent = "0:00";
   updateTotalDuration();
-  seekToGlobalTime(0).then(() => drawCurrentFrame());
+  seekToGlobalTime(0).then(() => drawCurrentFrame()).catch((err) => {
+    console.error(err);
+    showFileError("import.mediaError");
+  });
 }
 
-async function seekToGlobalTime(t) {
-  const { index, localTime } = globalTimeToClip(t);
+async function loadClipInto(media, clip) {
+  if (media.dataset.clipId === String(clip.id) && media.readyState >= 1) return;
+  const pending = waitForMediaEvent(media, "loadedmetadata");
+  media.src = clip.objectUrl;
+  media.dataset.clipId = String(clip.id);
+  await pending;
+}
+
+async function seekToGlobalTime(time) {
+  const { index, localTime } = globalTimeToClip(time);
   if (index === -1) return;
   if (index !== activeClipIndex) {
     activeClipIndex = index;
-    sourceVideo.src = clips[index].objectUrl;
-    await new Promise((resolve) => {
-      sourceVideo.onloadedmetadata = resolve;
-    });
+    await loadClipInto(sourceVideo, clips[index]);
     applyActiveClipVolume();
     transitionPrepared = false;
     preloadedForClip = -1;
     sourceVideoB.pause();
   }
-  sourceVideo.currentTime = localTime;
-  await new Promise((resolve) => { sourceVideo.onseeked = resolve; });
+  await seekMedia(sourceVideo, localTime);
 }
 
 let transitionPrepared = false;
@@ -409,15 +718,14 @@ function drawVideoLetterboxed(video, w, h, alpha) {
   ctx.globalAlpha = 1;
 }
 
-// loads the next clip's metadata into sourceVideoB well ahead of the actual
-// transition window, so activating it later is just a quick seek — without
-// this, the network+decode delay of a cold load eats into the blend itself
 function preloadNextClipForTransition() {
   const clip = clips[activeClipIndex];
   if (!clip || !clip.transitionOut || activeClipIndex >= clips.length - 1) return;
   if (preloadedForClip === activeClipIndex) return;
   preloadedForClip = activeClipIndex;
-  sourceVideoB.src = clips[activeClipIndex + 1].objectUrl;
+  const next = clips[activeClipIndex + 1];
+  sourceVideoB.src = next.objectUrl;
+  sourceVideoB.dataset.clipId = String(next.id);
   sourceVideoB.load();
 }
 
@@ -425,12 +733,13 @@ async function activateTransition() {
   transitionPrepared = true;
   const nextClip = clips[activeClipIndex + 1];
   if (!nextClip) return;
-  if (sourceVideoB.readyState < 1) {
-    await new Promise((resolve) => { sourceVideoB.onloadedmetadata = resolve; });
+  try {
+    if (sourceVideoB.readyState < 1) await waitForMetadata(sourceVideoB);
+    await seekMedia(sourceVideoB, nextClip.trimStart);
+    if (isPlaying) sourceVideoB.play().catch(() => {});
+  } catch (err) {
+    console.error(err);
   }
-  sourceVideoB.currentTime = nextClip.trimStart;
-  await new Promise((resolve) => { sourceVideoB.onseeked = resolve; });
-  if (isPlaying) sourceVideoB.play().catch(() => {});
 }
 
 function drawCurrentFrame() {
@@ -445,7 +754,6 @@ function drawCurrentFrame() {
   const hasNext = activeClipIndex >= 0 && activeClipIndex < clips.length - 1;
   const timeLeft = clip ? clip.trimEnd - sourceVideo.currentTime : Infinity;
   const inTransition = hasNext && transDur > 0 && timeLeft <= transDur && timeLeft > -0.2;
-  // start preloading a little before the window opens, not right when it does
   if (hasNext && transDur > 0 && timeLeft <= transDur + 0.6) preloadNextClipForTransition();
 
   if (inTransition) {
@@ -468,17 +776,29 @@ btnPlay.addEventListener("click", async () => {
   if (isPlaying) {
     isPlaying = false;
     sourceVideo.pause();
+    sourceVideoB.pause();
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
+    btnPlay.setAttribute("aria-label", t("preview.play"));
     cancelAnimationFrame(rafId);
     return;
   }
-  if (activeClipIndex === -1) await seekToGlobalTime(0);
-  isPlaying = true;
-  iconPlay.classList.add("hidden");
-  iconPause.classList.remove("hidden");
-  await sourceVideo.play();
-  playLoop();
+  try {
+    if (activeClipIndex === -1) await seekToGlobalTime(0);
+    isPlaying = true;
+    iconPlay.classList.add("hidden");
+    iconPause.classList.remove("hidden");
+    btnPlay.setAttribute("aria-label", t("preview.pause"));
+    await sourceVideo.play();
+    playLoop();
+  } catch (err) {
+    console.error(err);
+    isPlaying = false;
+    iconPlay.classList.remove("hidden");
+    iconPause.classList.add("hidden");
+    btnPlay.setAttribute("aria-label", t("preview.play"));
+    showFileError("import.mediaError");
+  }
 });
 
 function playLoop() {
@@ -503,23 +823,37 @@ async function advanceToNextClip() {
     isPlaying = false;
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
-    await seekToGlobalTime(0);
-    drawCurrentFrame();
+    btnPlay.setAttribute("aria-label", t("preview.play"));
+    try {
+      await seekToGlobalTime(0);
+      drawCurrentFrame();
+    } catch (err) {
+      console.error(err);
+      showFileError("import.mediaError");
+    }
     return;
   }
   activeClipIndex++;
   const clip = clips[activeClipIndex];
-  sourceVideo.src = clip.objectUrl;
-  await new Promise((resolve) => { sourceVideo.onloadedmetadata = resolve; });
-  applyActiveClipVolume();
-  transitionPrepared = false;
-  preloadedForClip = -1;
-  sourceVideoB.pause();
-  sourceVideo.currentTime = clip.trimStart;
-  await new Promise((resolve) => { sourceVideo.onseeked = resolve; });
-  if (isPlaying) {
-    await sourceVideo.play();
-    rafId = requestAnimationFrame(playLoop);
+  const startAt = playbackStartAfterFade(clip, incomingFadeDuration(clips, activeClipIndex));
+  try {
+    await loadClipInto(sourceVideo, clip);
+    applyActiveClipVolume();
+    transitionPrepared = false;
+    preloadedForClip = -1;
+    sourceVideoB.pause();
+    await seekMedia(sourceVideo, startAt);
+    if (isPlaying) {
+      await sourceVideo.play();
+      rafId = requestAnimationFrame(playLoop);
+    }
+  } catch (err) {
+    console.error(err);
+    isPlaying = false;
+    iconPlay.classList.remove("hidden");
+    iconPause.classList.add("hidden");
+    btnPlay.setAttribute("aria-label", t("preview.play"));
+    showFileError("import.mediaError");
   }
 }
 
@@ -530,8 +864,13 @@ seekEl.addEventListener("input", () => {
 seekEl.addEventListener("change", async () => {
   const wasPlaying = isPlaying;
   if (wasPlaying) { sourceVideo.pause(); isPlaying = false; cancelAnimationFrame(rafId); }
-  await seekToGlobalTime(parseFloat(seekEl.value));
-  drawCurrentFrame();
+  try {
+    await seekToGlobalTime(parseFloat(seekEl.value));
+    drawCurrentFrame();
+  } catch (err) {
+    console.error(err);
+    showFileError("import.mediaError");
+  }
   isSeeking = false;
   if (wasPlaying) {
     isPlaying = true;
@@ -540,6 +879,7 @@ seekEl.addEventListener("change", async () => {
   } else {
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
+    btnPlay.setAttribute("aria-label", t("preview.play"));
   }
 });
 
@@ -549,14 +889,20 @@ seekEl.addEventListener("change", async () => {
 // any active text overlay) onto an export canvas, and feeding the
 // result into a new muxed video file for download.
 // ============================================================
-const btnExport = document.getElementById("btn-export");
-const exportStatusEl = document.getElementById("export-status");
-const exportProgressWrap = document.getElementById("export-progress-wrap");
-const exportProgressBar = document.getElementById("export-progress-bar");
-
 function setExportProgress(frac) {
   exportProgressWrap.classList.remove("hidden");
   exportProgressBar.style.width = `${Math.round(frac * 100)}%`;
+}
+
+function setExportStatus(key, className) {
+  exportStatusKey = key;
+  exportStatusEl.className = className ? `mono export-status ${className}` : "mono export-status";
+  exportStatusEl.textContent = key ? t(key) : "";
+}
+
+function setExportUiRunning(running) {
+  btnExport.disabled = running;
+  btnCancelExport.classList.toggle("hidden", !running);
 }
 
 async function silentAudioBuffer(seconds, sampleRate, numberOfChannels) {
@@ -564,22 +910,33 @@ async function silentAudioBuffer(seconds, sampleRate, numberOfChannels) {
   return ctx2.createBuffer(numberOfChannels, Math.ceil(seconds * sampleRate), sampleRate);
 }
 
+async function cancelActiveOutput() {
+  const output = outputRef;
+  outputRef = null;
+  if (!output) return;
+  try { await output.cancel(); } catch (err) { console.error(err); }
+}
+
+btnCancelExport.addEventListener("click", () => {
+  exportAbort?.abort();
+});
+
 btnExport.addEventListener("click", async () => {
-  if (!clips.length) return;
-  btnExport.disabled = true;
-  exportStatusEl.className = "mono export-status";
-  exportStatusEl.textContent = "Preparando…";
+  if (!clips.length || exportAbort) return;
+  exportAbort = new AbortController();
+  const { signal } = exportAbort;
+  setExportUiRunning(true);
+  setExportStatus("export.preparing");
   setExportProgress(0);
 
   try {
-    // pick the best video/audio codec this browser can actually encode,
-    // and the matching container format — H.264+MP4 where available,
-    // falling back to VP9/WebM (which is what my own test sandbox uses)
     const mp4Video = await getFirstEncodableVideoCodec(new Mp4OutputFormat().getSupportedVideoCodecs());
+    throwIfAborted(signal);
     const useMp4 = !!mp4Video;
     const outputFormat = useMp4 ? new Mp4OutputFormat() : new WebMOutputFormat();
     const videoCodec = useMp4 ? mp4Video : await getFirstEncodableVideoCodec(outputFormat.getSupportedVideoCodecs());
     const audioCodec = await getFirstEncodableAudioCodec(outputFormat.getSupportedAudioCodecs());
+    throwIfAborted(signal);
 
     const outWidth = clips[0].width;
     const outHeight = clips[0].height;
@@ -589,6 +946,7 @@ btnExport.addEventListener("click", async () => {
     const exportCtx = exportCanvas.getContext("2d");
 
     const output = new Output({ format: outputFormat, target: new BufferTarget() });
+    outputRef = output;
 
     const videoSource = new CanvasSource(exportCanvas, { codec: videoCodec, quality: new Quality("high") });
     output.addVideoTrack(videoSource);
@@ -597,6 +955,7 @@ btnExport.addEventListener("click", async () => {
     let targetSampleRate = 44100, targetChannels = 2;
     if (audioCodec) {
       for (const clip of clips) {
+        throwIfAborted(signal);
         const track = await clip.input.getPrimaryAudioTrack();
         if (track) {
           targetSampleRate = await track.getSampleRate();
@@ -609,6 +968,7 @@ btnExport.addEventListener("click", async () => {
     }
 
     await output.start();
+    throwIfAborted(signal);
 
     const totalDuration = getTotalDuration();
     let processedDuration = 0;
@@ -623,6 +983,7 @@ btnExport.addEventListener("click", async () => {
     }
 
     for (let ci = 0; ci < clips.length; ci++) {
+      throwIfAborted(signal);
       const clip = clips[ci];
       const transIn = ci > 0 ? (clips[ci - 1].transitionOut || 0) : 0;
       const transOut = ci < clips.length - 1 ? (clip.transitionOut || 0) : 0;
@@ -630,33 +991,35 @@ btnExport.addEventListener("click", async () => {
       const normalStart = clip.trimStart + transIn;
       const normalEnd = clip.trimEnd - transOut;
 
-      // ---- normal (non-blended) video frames ----
       const decodable = await clip.videoTrack.canDecode();
       if (decodable && normalEnd > normalStart) {
         const sink = new VideoSampleSink(clip.videoTrack);
         for await (const sample of sink.samples(normalStart, normalEnd)) {
-          exportCtx.save();
-          exportCtx.filter = getCanvasFilter();
-          exportCtx.fillStyle = "#000";
-          exportCtx.fillRect(0, 0, outWidth, outHeight);
-          const scale = Math.min(outWidth / sample.displayWidth, outHeight / sample.displayHeight);
-          const dw = sample.displayWidth * scale, dh = sample.displayHeight * scale;
-          sample.draw(exportCtx, (outWidth - dw) / 2, (outHeight - dh) / 2, dw, dh);
-          exportCtx.restore();
+          try {
+            throwIfAborted(signal);
+            exportCtx.save();
+            exportCtx.filter = getCanvasFilter();
+            exportCtx.fillStyle = "#000";
+            exportCtx.fillRect(0, 0, outWidth, outHeight);
+            const scale = Math.min(outWidth / sample.displayWidth, outHeight / sample.displayHeight);
+            const dw = sample.displayWidth * scale, dh = sample.displayHeight * scale;
+            sample.draw(exportCtx, (outWidth - dw) / 2, (outHeight - dh) / 2, dw, dh);
+            exportCtx.restore();
 
-          const globalTime = globalStart + Math.max(0, sample.timestamp - normalStart);
-          drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);
+            const globalTime = globalStart + Math.max(0, sample.timestamp - normalStart);
+            drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);
 
-          const outTimestamp = globalStart + Math.max(0, sample.timestamp - normalStart);
-          await videoSource.add(outTimestamp, sample.duration);
-          sample.close();
+            const outTimestamp = globalStart + Math.max(0, sample.timestamp - normalStart);
+            await videoSource.add(outTimestamp, sample.duration);
 
-          processedDuration = Math.max(processedDuration, outTimestamp);
-          setExportProgress(totalDuration ? processedDuration / totalDuration : 0);
+            processedDuration = Math.max(processedDuration, outTimestamp);
+            setExportProgress(totalDuration ? processedDuration / totalDuration : 0);
+          } finally {
+            sample.close();
+          }
         }
       }
 
-      // ---- cross-fade blend into the next clip ----
       if (transOut > 0 && ci < clips.length - 1) {
         const nextClip = clips[ci + 1];
         const fps = 20;
@@ -667,6 +1030,7 @@ btnExport.addEventListener("click", async () => {
         const blendStart = globalStart + (normalEnd - normalStart);
 
         for (let s = 0; s <= steps; s++) {
+          throwIfAborted(signal);
           const frac = s / steps;
           const tThis = clip.trimEnd - transOut + frac * transOut;
           const tNext = nextClip.trimStart + frac * transOut;
@@ -677,8 +1041,10 @@ btnExport.addEventListener("click", async () => {
           exportCtx.fillRect(0, 0, outWidth, outHeight);
 
           const resThis = thisSink ? await thisSink.getCanvas(tThis) : null;
+          throwIfAborted(signal);
           drawCanvasLetterboxed(resThis ? resThis.canvas : null, outWidth, outHeight, 1 - frac);
           const resNext = nextSink ? await nextSink.getCanvas(tNext) : null;
+          throwIfAborted(signal);
           drawCanvasLetterboxed(resNext ? resNext.canvas : null, outWidth, outHeight, frac);
           exportCtx.restore();
 
@@ -693,10 +1059,6 @@ btnExport.addEventListener("click", async () => {
         }
       }
 
-      // ---- audio (skips the head portion already covered by the previous
-      // clip's transition-out, so total audio length matches total video
-      // length exactly — otherwise audio would run longer than video and
-      // drift out of sync after every transition) ----
       if (audioSource) {
         const audioTrack = await clip.input.getPrimaryAudioTrack();
         const audioDecodable = audioTrack && (await audioTrack.canDecode());
@@ -706,18 +1068,23 @@ btnExport.addEventListener("click", async () => {
         if (audioDecodable && audioLen > 0) {
           const sink = new AudioSampleSink(audioTrack);
           for await (const sample of sink.samples(audioStart, clip.trimEnd)) {
-            const buf = sample.toAudioBuffer();
-            if (clipVol !== 1) {
-              for (let ch = 0; ch < buf.numberOfChannels; ch++) {
-                const data = buf.getChannelData(ch);
-                for (let i = 0; i < data.length; i++) data[i] *= clipVol;
-                buf.copyToChannel(data, ch);
+            try {
+              throwIfAborted(signal);
+              const buf = sample.toAudioBuffer();
+              if (clipVol !== 1) {
+                for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+                  const data = buf.getChannelData(ch);
+                  for (let i = 0; i < data.length; i++) data[i] *= clipVol;
+                  buf.copyToChannel(data, ch);
+                }
               }
+              await audioSource.add(buf);
+            } finally {
+              sample.close();
             }
-            await audioSource.add(buf);
-            sample.close();
           }
         } else if (audioLen > 0) {
+          throwIfAborted(signal);
           await audioSource.add(await silentAudioBuffer(audioLen, targetSampleRate, targetChannels));
         }
       }
@@ -726,30 +1093,38 @@ btnExport.addEventListener("click", async () => {
       setExportProgress(totalDuration ? processedDuration / totalDuration : 0);
     }
 
+    throwIfAborted(signal);
     await output.finalize();
+    outputRef = null;
+    throwIfAborted(signal);
 
     const buffer = output.target.buffer;
     const blob = new Blob([buffer], { type: outputFormat.mimeType });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `video-editado.${useMp4 ? "mp4" : "webm"}`;
+    a.download = `${t("export.filename")}.${useMp4 ? "mp4" : "webm"}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
 
-    exportStatusEl.textContent = "¡Listo! Descarga iniciada.";
-    exportStatusEl.className = "mono export-status success";
+    setExportStatus("export.done", "success");
   } catch (err) {
-    exportStatusEl.textContent = "No se ha podido exportar. Prueba con otros clips.";
-    exportStatusEl.className = "mono export-status error";
+    if (isAbortError(err) || signal.aborted) {
+      await cancelActiveOutput();
+      setExportStatus("export.cancelled");
+    } else {
+      console.error(err);
+      await cancelActiveOutput();
+      setExportStatus("export.error", "error");
+    }
   } finally {
-    btnExport.disabled = false;
+    exportAbort = null;
+    setExportUiRunning(false);
   }
 });
 
-// shared overlay-drawing routine usable on any canvas context (preview or export)
 function drawOverlaysOnContext(targetCtx, w, h, globalTime) {
   const active = overlays.filter((o) => globalTime >= o.start && globalTime < o.end && o.text.trim());
   if (!active.length) return;

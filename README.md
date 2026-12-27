@@ -1,0 +1,65 @@
+# Editor de Vídeo
+
+Editor de vídeo que funciona entero en el navegador: recorta y ordena clips, añade rótulos y filtros de color, y exporta un MP4 (o WebM si el navegador no puede codificar H.264). Nada se sube a ningún servidor.
+
+**Demo:** [https://apr909.github.io/video-editor/](https://apr909.github.io/video-editor/)
+
+Interfaz en español e inglés (`ES` / `EN` en la cabecera, o `?lang=en` / `?lang=es`).
+
+## Qué hace
+
+- Importa uno o varios vídeos (arrastrar o elegir archivos).
+- Recorta cada clip, reordénalos, silencia o ajusta el volumen.
+- Fundidos cruzados entre clips consecutivos.
+- Rótulos de texto con inicio, fin, posición y color.
+- Filtros de brillo, contraste y saturación, con preajustes.
+- Vista previa en canvas y exportación local del resultado.
+
+Todo el procesamiento ocurre en tu dispositivo. Los archivos originales no se modifican.
+
+## Privacidad
+
+100 % local: el editor no envía vídeo, audio ni metadatos a ningún servidor. Los clips viven en memoria del navegador mientras la pestaña está abierta.
+
+## Tecnología
+
+Sitio estático (HTML, CSS y JavaScript, sin paso de compilación):
+
+- **Canvas 2D** para la vista previa, los filtros y los rótulos.
+- **WebCodecs** para decodificar y codificar vídeo y audio en el navegador.
+- **[Mediabunny](https://mediabunny.dev/)** (vendorizado en `js/vendor/`) para leer contenedores, extraer muestras y muxear el archivo exportado.
+
+## Compatibilidad
+
+Hace falta un navegador con WebCodecs y canvas 2D. Chrome, Edge y otros Chromium recientes son el camino más fiable. Safari y Firefox dependen de su soporte de WebCodecs y de los códecs que puedan codificar; si no hay H.264, la exportación cae a WebM/VP9 cuando el navegador lo permite.
+
+La vista previa usa elementos `<video>` ocultos. Un archivo dañado o un formato que el navegador no pueda leer muestra un error y no deja la interfaz colgada.
+
+## Cómo ejecutarlo en local
+
+No hay dependencias de ejecución. Sirve la carpeta con cualquier servidor estático (los módulos ES no funcionan abriendo `index.html` como `file://`):
+
+```bash
+python3 -m http.server 4173
+```
+
+Abre [http://127.0.0.1:4173](http://127.0.0.1:4173).
+
+## Tests
+
+Los tests son solo para desarrollo; el sitio publicado sigue siendo estático.
+
+```bash
+npm install
+npx playwright install chromium
+npm test
+npm run test:browser
+```
+
+`npm test` cubre recorte/fundido, escape HTML y resolución de idioma. `npm run test:browser` recorre la interfaz en Chromium (escritorio 1280×800 y móvil 390×844), en español e inglés.
+
+## Licencia
+
+El código de este proyecto se publica bajo licencia [MIT](LICENSE).
+
+Mediabunny, en `js/vendor/mediabunny.min.mjs`, es obra de Vanilagy y colaboradores y se distribuye bajo la [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). El aviso de copyright y la licencia se conservan en `js/vendor/`.

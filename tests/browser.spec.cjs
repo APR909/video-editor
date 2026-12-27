@@ -1,0 +1,148 @@
+const { test, expect } = require("@playwright/test");
+const { execFileSync } = require("node:child_process");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const fixturesDir = path.join(__dirname, "fixtures");
+const sampleA = path.join(fixturesDir, "sample-a.mp4");
+const sampleB = path.join(fixturesDir, "sample-b.mp4");
+const sampleLong = path.join(fixturesDir, "sample-long.mp4");
+
+function generateClip(file, color, seconds) {
+  execFileSync("ffmpeg", [
+    "-y", "-f", "lavfi", "-i", `color=c=${color}:s=320x240:d=${seconds}:r=20`,
+    "-f", "lavfi", "-i", `sine=f=440:d=${seconds}`,
+    "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac",
+    "-movflags", "+faststart", file,
+  ], { stdio: "ignore" });
+}
+
+test.beforeAll(() => {
+  fs.mkdirSync(fixturesDir, { recursive: true });
+  if (!fs.existsSync(sampleA)) generateClip(sampleA, "red", 2);
+  if (!fs.existsSync(sampleB)) generateClip(sampleB, "blue", 2);
+  if (!fs.existsSync(sampleLong)) generateClip(sampleLong, "green", 12);
+});
+
+function attachErrorGuards(page) {
+  const errors = [];
+  page.on("pageerror", (err) => errors.push(String(err)));
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+  page.addInitScript(() => {
+    window.__unhandled = [];
+    window.addEventListener("unhandledrejection", (event) => {
+      window.__unhandled.push(String(event.reason));
+    });
+  });
+  return errors;
+}
+
+async function canvasSignature(page) {
+  return page.evaluate(() => {
+    const canvas = document.getElementById("preview-canvas");
+    const ctx = canvas.getContext("2d");
+    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 16) sum = (sum + data[i] + data[i + 1] * 3 + data[i + 2] * 7) % 1000000007;
+    return sum;
+  });
+}
+
+async function loadClip(page, file) {
+  await page.setInputFiles("#file-input", file);
+  await expect(page.locator("#preview-panel")).toBeVisible();
+  await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+  await page.waitForFunction(() => {
+    const canvas = document.getElementById("preview-canvas");
+    const ctx = canvas.getContext("2d");
+    const pixel = ctx.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data;
+    return pixel[0] + pixel[1] + pixel[2] > 20;
+  });
+}
+
+test.describe("editor polish", () => {
+  test("loads a clip, redraws paused preview, clamps fades, switches language, keyboard dropzone, cancels export", async ({ page }, testInfo) => {
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    await expect(page.locator("html")).toHaveAttribute("lang", "es");
+    await expect(page.locator("h2").first()).toHaveText("Importar vídeo");
+    await expect(page.locator("#dropzone")).toHaveAttribute("tabindex", "0");
+    await expect(page.locator("#dropzone")).toHaveAttribute("role", "button");
+
+    const [chooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.locator("#dropzone").focus().then(() => page.keyboard.press("Enter")),
+    ]);
+    expect(chooser).toBeTruthy();
+
+    await loadClip(page, sampleA);
+    await expect(page.locator(".clip-name")).toHaveText("sample-a.mp4");
+
+    const beforeFilter = await canvasSignature(page);
+    await page.selectOption("#filter-preset", "bw");
+    await expect.poll(async () => canvasSignature(page)).not.toBe(beforeFilter);
+
+    await page.click("#btn-add-overlay");
+    const beforeText = await canvasSignature(page);
+    await page.fill(".ov-text", "Hola mundo");
+    await expect.poll(async () => canvasSignature(page)).not.toBe(beforeText);
+
+    await page.setInputFiles("#file-input", sampleB);
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+    const fade = page.locator(".clip-trans").first();
+    await fade.evaluate((el) => {
+      el.value = el.max;
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await page.locator(".trim-end").first().fill("1.0");
+    await page.locator(".trim-end").first().dispatchEvent("change");
+    await expect(page.locator(".clip-trans").first()).toHaveJSProperty("max", "0.50");
+    const fadeValue = Number(await page.locator(".clip-trans").first().inputValue());
+    expect(fadeValue).toBeLessThanOrEqual(0.5);
+
+    await page.locator("[data-lang-btn='en']").click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page).toHaveTitle("Video Editor");
+    await expect(page.locator("h2").first()).toHaveText("Import video");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+    await expect(page.locator(".ov-text")).toHaveValue("Hola mundo");
+
+    await page.locator("[data-lang-btn='es']").click();
+    await expect(page.locator("h2").first()).toHaveText("Importar vídeo");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+
+    await page.goto("/?lang=en");
+    await loadClip(page, sampleLong);
+    let downloaded = false;
+    page.on("download", () => { downloaded = true; });
+    await page.click("#btn-export");
+    await expect(page.locator("#btn-cancel-export")).toBeVisible();
+    await page.click("#btn-cancel-export");
+    await expect(page.locator("#export-status")).toHaveText("Export cancelled");
+    await expect(page.locator("#btn-export")).toBeEnabled();
+    await expect(page.locator("#btn-cancel-export")).toBeHidden();
+    expect(downloaded).toBe(false);
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors, errors.join("\n")).toEqual([]);
+
+    const shotName = testInfo.project.name.includes("mobile")
+      ? "mobile-en.png"
+      : "desktop-en.png";
+    await page.screenshot({ path: `/opt/cursor/artifacts/${shotName}`, fullPage: true });
+  });
+
+  test("desktop Spanish landing screenshot", async ({ page }, testInfo) => {
+    test.skip(testInfo.project.name.includes("mobile"), "desktop screenshot only");
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    await expect(page.locator("h2").first()).toHaveText("Importar vídeo");
+    await page.screenshot({ path: "/opt/cursor/artifacts/desktop-es.png", fullPage: true });
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled).toEqual([]);
+    expect(errors).toEqual([]);
+  });
+});

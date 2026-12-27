@@ -5,6 +5,18 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Editor de Vídeo</title>
 <meta name="description" content="Editor de vídeo en el navegador: recorta, ordena clips, añade texto y filtros, y exporta un MP4 — todo sin subir nada a ningún servidor. Proyecto personal de Alejandro Provencio.">
+<script>
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search).get("lang");
+      var saved = localStorage.getItem("video-editor.lang");
+      var lang = (q === "en" || q === "es") ? q
+        : (saved === "en" || saved === "es") ? saved
+        : (String(navigator.language || "").toLowerCase().indexOf("en") === 0 ? "en" : "es");
+      document.documentElement.lang = lang;
+    } catch (e) { /* keep the default Spanish document language */ }
+  })();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..900&family=Work+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -15,88 +27,94 @@
 <header class="topbar">
   <a class="brand" href="https://apr909.github.io/Portfolio/#projects">
     <span class="brand-mark">AP</span>
-    <span class="brand-name">Editor <em>de Vídeo</em></span>
+    <span class="brand-name"><span data-i18n="brand.editor">Editor</span> <em data-i18n="brand.ofVideo">de Vídeo</em></span>
   </a>
-  <span class="build-tag mono">// proyecto personal · WebCodecs + Mediabunny</span>
+  <div class="topbar-end">
+    <span class="build-tag mono" data-i18n="brand.build">// proyecto personal · WebCodecs + Mediabunny</span>
+    <div class="langs" role="group" data-i18n-aria="lang.aria" aria-label="Idioma">
+      <button type="button" data-lang-btn="es" aria-pressed="true">ES</button>
+      <button type="button" data-lang-btn="en" aria-pressed="false">EN</button>
+    </div>
+  </div>
 </header>
 
 <main class="stage">
 
   <!-- IMPORT -->
   <section class="panel" id="import-panel">
-    <p class="eyebrow mono">// clips</p>
-    <h2>Importar vídeo</h2>
-    <p class="panel-note">Todo ocurre en tu navegador — nada se sube a ningún servidor. Añade uno o varios clips; se colocan en la línea de tiempo en el orden en que los subas.</p>
+    <p class="eyebrow mono" data-i18n="import.eyebrow">// clips</p>
+    <h2 data-i18n="import.title">Importar vídeo</h2>
+    <p class="panel-note" data-i18n="import.note">Todo ocurre en tu navegador — nada se sube a ningún servidor. Añade uno o varios clips; se colocan en la línea de tiempo en el orden en que los subas.</p>
 
-    <div id="dropzone" class="dropzone">
-      <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0L7 9m5-5l5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
-      <p><strong>Arrastra uno o varios vídeos aquí</strong><br>o haz clic para elegirlos</p>
+    <div id="dropzone" class="dropzone" tabindex="0" role="button" data-i18n-aria="import.dropAria" aria-label="Importar vídeos: arrastra archivos aquí o pulsa Enter para elegirlos">
+      <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5l5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+      <p><strong data-i18n="import.dropTitle">Arrastra uno o varios vídeos aquí</strong><br><span data-i18n="import.dropHint">o haz clic para elegirlos</span></p>
       <input id="file-input" type="file" accept="video/*" multiple hidden>
     </div>
-    <p id="file-error" class="field-error hidden">Ese archivo no parece ser un vídeo compatible. Prueba con un MP4 o WebM.</p>
-    <p id="loading-note" class="loading-note hidden mono">Leyendo el vídeo…</p>
+    <p id="file-error" class="field-error hidden" data-i18n="import.fileError">Ese archivo no parece ser un vídeo compatible. Prueba con un MP4 o WebM.</p>
+    <p id="loading-note" class="loading-note hidden mono" data-i18n="import.loading">Leyendo el vídeo…</p>
   </section>
 
   <!-- TIMELINE -->
   <section class="panel hidden" id="timeline-panel">
-    <p class="eyebrow mono">// línea de tiempo</p>
-    <h2>Clips</h2>
-    <p class="panel-note">Recorta cada clip, reordénalos, o quítalos. La duración total se actualiza abajo.</p>
+    <p class="eyebrow mono" data-i18n="timeline.eyebrow">// línea de tiempo</p>
+    <h2 data-i18n="timeline.title">Clips</h2>
+    <p class="panel-note" data-i18n="timeline.note">Recorta cada clip, reordénalos, o quítalos. La duración total se actualiza abajo.</p>
     <div id="clip-list" class="clip-list"></div>
-    <p class="total-duration mono">Duración total: <span id="total-duration">0:00</span></p>
+    <p class="total-duration mono"><span data-i18n="timeline.total">Duración total:</span> <span id="total-duration">0:00</span></p>
   </section>
 
   <!-- PREVIEW -->
   <section class="panel hidden" id="preview-panel">
-    <p class="eyebrow mono">// vista previa</p>
-    <h2>Vista previa</h2>
+    <p class="eyebrow mono" data-i18n="preview.eyebrow">// vista previa</p>
+    <h2 data-i18n="preview.title">Vista previa</h2>
     <div class="preview-wrap">
       <canvas id="preview-canvas" width="960" height="540"></canvas>
-      <video id="source-video" playsinline hidden></video>
-      <video id="source-video-b" muted playsinline hidden></video>
+      <video id="source-video" class="source-video" playsinline preload="auto"></video>
+      <video id="source-video-b" class="source-video" muted playsinline preload="auto"></video>
     </div>
     <div class="transport">
-      <button id="btn-play" class="btn-icon" aria-label="Reproducir">
-        <svg id="icon-play" viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
-        <svg id="icon-pause" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" class="hidden"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+      <button id="btn-play" class="btn-icon" data-i18n-aria="preview.play" aria-label="Reproducir">
+        <svg id="icon-play" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        <svg id="icon-pause" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" class="hidden" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
       </button>
       <span id="time-current" class="mono time">0:00</span>
-      <input id="seek" type="range" min="0" max="100" value="0" step="0.05">
+      <input id="seek" type="range" min="0" max="100" value="0" step="0.05" data-i18n-aria="preview.seek" aria-label="Posición de reproducción">
       <span id="time-duration" class="mono time">0:00</span>
     </div>
   </section>
 
   <!-- TEXT & FILTERS -->
   <section class="panel hidden" id="fx-panel">
-    <p class="eyebrow mono">// texto y filtros</p>
-    <h2>Texto y filtros</h2>
+    <p class="eyebrow mono" data-i18n="fx.eyebrow">// texto y filtros</p>
+    <h2 data-i18n="fx.title">Texto y filtros</h2>
 
-    <h3 class="fx-subtitle">Rótulos de texto</h3>
+    <h3 class="fx-subtitle" data-i18n="fx.overlays">Rótulos de texto</h3>
     <div id="overlay-list" class="overlay-list"></div>
-    <button id="btn-add-overlay" class="btn-text" type="button">+ Añadir rótulo</button>
+    <button id="btn-add-overlay" class="btn-text" type="button" data-i18n="fx.addOverlay">+ Añadir rótulo</button>
 
-    <h3 class="fx-subtitle">Filtro de color</h3>
+    <h3 class="fx-subtitle" data-i18n="fx.filter">Filtro de color</h3>
     <div class="editor-row">
       <label class="editor-control">
-        <span>Preajuste</span>
+        <span data-i18n="fx.preset">Preajuste</span>
         <select id="filter-preset">
-          <option value="none">Ninguno</option>
-          <option value="warm">Cálido</option>
-          <option value="cool">Frío</option>
-          <option value="bw">Blanco y negro</option>
-          <option value="custom">Personalizado</option>
+          <option value="none" data-i18n="fx.presetNone">Ninguno</option>
+          <option value="warm" data-i18n="fx.presetWarm">Cálido</option>
+          <option value="cool" data-i18n="fx.presetCool">Frío</option>
+          <option value="bw" data-i18n="fx.presetBw">Blanco y negro</option>
+          <option value="custom" data-i18n="fx.presetCustom">Personalizado</option>
         </select>
       </label>
       <label class="editor-control">
-        <span>Brillo</span>
+        <span data-i18n="fx.brightness">Brillo</span>
         <input id="filter-brightness" type="range" min="50" max="150" value="100" step="1">
       </label>
       <label class="editor-control">
-        <span>Contraste</span>
+        <span data-i18n="fx.contrast">Contraste</span>
         <input id="filter-contrast" type="range" min="50" max="150" value="100" step="1">
       </label>
       <label class="editor-control">
-        <span>Saturación</span>
+        <span data-i18n="fx.saturate">Saturación</span>
         <input id="filter-saturate" type="range" min="0" max="200" value="100" step="1">
       </label>
     </div>
@@ -104,12 +122,13 @@
 
   <!-- EXPORT -->
   <section class="panel hidden" id="export-panel">
-    <p class="eyebrow mono">// exportar</p>
-    <h2>Exportar</h2>
-    <p class="panel-note">Renderiza la línea de tiempo completa (recortes, texto y filtros incluidos) y descarga un MP4 nuevo. El archivo original nunca se modifica. Los vídeos largos pueden tardar un rato.</p>
+    <p class="eyebrow mono" data-i18n="export.eyebrow">// exportar</p>
+    <h2 data-i18n="export.title">Exportar</h2>
+    <p class="panel-note" data-i18n="export.note">Renderiza la línea de tiempo completa (recortes, texto y filtros incluidos) y descarga un MP4 nuevo. El archivo original nunca se modifica. Los vídeos largos pueden tardar un rato.</p>
     <div class="export-row">
-      <button id="btn-export" class="btn-primary" type="button">Exportar vídeo (.mp4)</button>
-      <span id="export-status" class="mono export-status"></span>
+      <button id="btn-export" class="btn-primary" type="button" data-i18n="export.button">Exportar vídeo (.mp4)</button>
+      <button id="btn-cancel-export" class="btn-secondary hidden" type="button" data-i18n="export.cancel">Cancelar</button>
+      <span id="export-status" class="mono export-status" role="status" aria-live="polite"></span>
     </div>
     <div id="export-progress-wrap" class="export-progress-wrap hidden">
       <div id="export-progress-bar" class="export-progress-bar"></div>
@@ -119,7 +138,7 @@
 </main>
 
 <footer class="site-footer mono">
-  <a href="https://apr909.github.io/Portfolio/#projects">← volver al portfolio</a>
+  <a href="https://apr909.github.io/Portfolio/#projects" data-i18n="footer.back">← volver al portfolio</a>
 </footer>
 
 <script src="js/main.js" type="module"></script>
