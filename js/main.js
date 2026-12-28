@@ -10,6 +10,7 @@ import {
   clipLength, clipSpeed, clipSourceLength, clampSpeed, defaultTransform,
   clampTransform, audioFadeGain, splitClipAtSourceTime,
   videoFadeAlpha, clampTransitionType, clampHue, clampGradeShift,
+  peaksFromSamples,
 } from "./logic.js";
 import { STORAGE_KEY, translate } from "./i18n.js";
 
@@ -320,9 +321,15 @@ async function importFiles(files) {
         file, input, videoTrack, duration, width, height,
         thumbUrl, objectUrl,
       };
+      media.peaks = [];
       mediaLibrary.push(media);
       pushHistory();
       clips.push(makeClip(media, 0, duration));
+      buildWaveform(file).then((peaks) => {
+        media.peaks = peaks;
+        clips.filter((clip) => clip.mediaId === media.id).forEach(hydrateClip);
+        renderTimeline();
+      });
     } catch (err) {
       console.error(err);
       showFileError("import.readError", { name: file.name });
@@ -369,7 +376,52 @@ function hydrateClip(clip) {
     height: media.height,
     thumbUrl: media.thumbUrl,
     objectUrl: media.objectUrl,
+    peaks: media.peaks || [],
   });
+}
+
+async function buildWaveform(file) {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return [];
+    const audioCtx = new AudioCtx();
+    const buffer = await audioCtx.decodeAudioData(await file.arrayBuffer());
+    const channel = buffer.getChannelData(0);
+    const peaks = peaksFromSamples(channel, 180);
+    await audioCtx.close();
+    return peaks;
+  } catch (err) {
+    console.error(err);
+    return [];
+  }
+}
+
+function drawClipWaveform(canvas, clip) {
+  const width = Math.max(1, Math.round(canvas.clientWidth || 280));
+  const height = 36;
+  canvas.width = width;
+  canvas.height = height;
+  const waveCtx = canvas.getContext("2d");
+  waveCtx.fillStyle = "#0d0d10";
+  waveCtx.fillRect(0, 0, width, height);
+  const peaks = clip.peaks || [];
+  if (!peaks.length || !clip.duration) {
+    waveCtx.fillStyle = "rgba(255,255,255,0.18)";
+    waveCtx.fillRect(0, height / 2, width, 1);
+    return;
+  }
+  const startX = (clip.trimStart / clip.duration) * width;
+  const endX = (clip.trimEnd / clip.duration) * width;
+  waveCtx.fillStyle = "rgba(228,40,60,0.16)";
+  waveCtx.fillRect(startX, 0, Math.max(1, endX - startX), height);
+  const mid = height / 2;
+  for (let x = 0; x < width; x++) {
+    const peak = peaks[Math.min(peaks.length - 1, Math.floor((x / width) * peaks.length))] || 0;
+    const h = Math.max(1, peak * (height - 4));
+    const inTrim = x >= startX && x <= endX;
+    waveCtx.fillStyle = inTrim ? "#FF4D67" : "rgba(169,162,157,0.45)";
+    waveCtx.fillRect(x, mid - h / 2, 1, h);
+  }
 }
 
 function makeClip(media, trimStart, trimEnd) {
@@ -559,7 +611,12 @@ function renderTimeline() {
     volume.setAttribute("aria-label", t("timeline.volume"));
     audio.append(muteBtn, volume);
 
-    info.append(name, trim, audio);
+    const wave = document.createElement("canvas");
+    wave.className = "clip-wave";
+    wave.setAttribute("aria-label", t("timeline.waveform"));
+    drawClipWaveform(wave, clip);
+
+    info.append(name, trim, audio, wave);
 
     if (i < clips.length - 1) {
       const trans = document.createElement("div");

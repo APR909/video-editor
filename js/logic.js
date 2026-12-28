@@ -195,3 +195,22 @@ export function clampGradeShift(value) {
   if (!Number.isFinite(n)) return 0;
   return Math.max(-50, Math.min(50, n));
 }
+
+export function peaksFromSamples(samples, buckets = 160) {
+  const data = samples || [];
+  const count = Math.max(1, buckets | 0);
+  const peaks = new Array(count).fill(0);
+  if (!data.length) return peaks;
+  const block = data.length / count;
+  for (let i = 0; i < count; i++) {
+    const start = Math.floor(i * block);
+    const end = Math.max(start + 1, Math.floor((i + 1) * block));
+    let max = 0;
+    for (let j = start; j < end && j < data.length; j++) {
+      const value = Math.abs(Number(data[j]) || 0);
+      if (value > max) max = value;
+    }
+    peaks[i] = Math.min(1, max);
+  }
+  return peaks;
+}
