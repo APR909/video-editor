@@ -5,3 +5,4 @@ test-results/
 .DS_Store
 tests/fixtures/*.mp4
 tests/fixtures/*.webm
+tests/fixtures/clip*

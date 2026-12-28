@@ -70,12 +70,26 @@ test.describe("editor polish", () => {
     await expect(page.locator("h2").first()).toHaveText("Importar vídeo");
     await expect(page.locator("#dropzone")).toHaveAttribute("tabindex", "0");
     await expect(page.locator("#dropzone")).toHaveAttribute("role", "button");
+    await expect(page.locator("#dropzone")).toHaveAttribute("aria-label", /Importar vídeos/);
 
-    const [chooser] = await Promise.all([
+    await page.locator("[data-lang-btn='en']").focus();
+    await page.keyboard.press("Tab");
+    await expect(page.locator("#dropzone")).toBeFocused();
+    const focusOutline = await page.locator("#dropzone").evaluate((el) => getComputedStyle(el).outlineStyle);
+    expect(focusOutline).not.toBe("none");
+
+    const [enterChooser] = await Promise.all([
       page.waitForEvent("filechooser"),
-      page.locator("#dropzone").focus().then(() => page.keyboard.press("Enter")),
+      page.keyboard.press("Enter"),
     ]);
-    expect(chooser).toBeTruthy();
+    expect(enterChooser).toBeTruthy();
+
+    await page.locator("#dropzone").focus();
+    const [spaceChooser] = await Promise.all([
+      page.waitForEvent("filechooser"),
+      page.keyboard.press("Space"),
+    ]);
+    expect(spaceChooser).toBeTruthy();
 
     await loadClip(page, sampleA);
     await expect(page.locator(".clip-name")).toHaveText("sample-a.mp4");
@@ -133,6 +147,31 @@ test.describe("editor polish", () => {
       ? "mobile-en.png"
       : "desktop-en.png";
     await page.screenshot({ path: `/opt/cursor/artifacts/${shotName}`, fullPage: true });
+  });
+
+  test("escapes clip names and overlay text instead of injecting HTML", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    const xssClip = path.join(fixturesDir, "clip<img src=x onerror=alert(1)>.mp4");
+    fs.copyFileSync(sampleA, xssClip);
+    page.on("dialog", async (dialog) => {
+      errors.push("dialog:" + dialog.message());
+      await dialog.dismiss();
+    });
+
+    await page.goto("/?lang=es");
+    await page.setInputFiles("#file-input", xssClip);
+    await expect(page.locator(".clip-name")).toHaveText("clip<img src=x onerror=alert(1)>.mp4");
+    await expect(page.locator("#clip-list img.clip-thumb")).toHaveCount(1);
+    expect(await page.locator("#clip-list").innerHTML()).not.toContain("<img src=x");
+
+    await page.click("#btn-add-overlay");
+    await page.fill(".ov-text", "<img src=x onerror=alert(1)>");
+    await expect(page.locator(".ov-text")).toHaveValue("<img src=x onerror=alert(1)>");
+    expect(await page.locator("#overlay-list img").count()).toBe(0);
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors, errors.join("\n")).toEqual([]);
   });
 
   test("desktop Spanish landing screenshot", async ({ page }, testInfo) => {
