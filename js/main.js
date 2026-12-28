@@ -229,11 +229,28 @@ document.querySelector(".langs")?.addEventListener("click", (event) => {
 // IMPORT
 // ============================================================
 function openFilePicker() {
+  // Chrome grants file-picker activation more reliably from keyup/showPicker
+  // than from a keydown handler that calls input.click() on a div.
+  try {
+    if (typeof fileInput.showPicker === "function") {
+      fileInput.showPicker();
+      return;
+    }
+  } catch {
+    // Fall through when the browser blocks showPicker or does not support it.
+  }
   fileInput.click();
 }
 
-dropzone.addEventListener("click", openFilePicker);
+dropzone.addEventListener("click", (e) => {
+  if (e.target === fileInput) return;
+  openFilePicker();
+});
+fileInput.addEventListener("click", (e) => e.stopPropagation());
 dropzone.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" || e.key === " ") e.preventDefault();
+});
+dropzone.addEventListener("keyup", (e) => {
   if (e.key === "Enter" || e.key === " ") {
     e.preventDefault();
     openFilePicker();
