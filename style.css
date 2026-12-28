@@ -298,6 +298,14 @@ a { color: inherit; }
   accent-color: var(--burgundy-deep);
 }
 .clip-volume:disabled { opacity: 0.35; }
+.clip-wave {
+  display: block;
+  width: 100%;
+  height: 36px;
+  margin-top: 8px;
+  border-radius: 6px;
+  background: #0d0d10;
+}
 
 .clip-transition {
   display: flex;

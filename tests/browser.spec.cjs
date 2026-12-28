@@ -176,6 +176,26 @@ test.describe("editor polish", () => {
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
+  test("shows a waveform for a clip with audio", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA);
+    const wave = page.locator(".clip-wave");
+    await expect(wave).toBeVisible();
+    const painted = await wave.evaluate((canvas) => {
+      const data = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+      let bright = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 80) bright++;
+      }
+      return bright;
+    });
+    expect(painted).toBeGreaterThan(10);
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
   test("paused preview redraws when hue or vignette changes", async ({ page }) => {
     const errors = attachErrorGuards(page);
     await page.goto("/?lang=es");

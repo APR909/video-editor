@@ -17,6 +17,7 @@ import {
   videoFadeAlpha,
   clampTransitionType,
   clampHue,
+  peaksFromSamples,
 } from "../js/logic.js";
 
 const results = [];
@@ -131,6 +132,15 @@ check("video fades and transition types stay within valid ranges", () => {
   assert.equal(clampTransitionType("wipe"), "wipe");
   assert.equal(clampTransitionType("spin"), "dissolve");
   assert.equal(clampHue(240), 180);
+});
+
+check("waveform peaks keep the loudest sample in each bucket", () => {
+  const peaks = peaksFromSamples([0, 0.2, -0.8, 0.1, 0.4, -0.3], 3);
+  assert.equal(peaks.length, 3);
+  assert.ok(Math.abs(peaks[0] - 0.2) < 1e-9);
+  assert.ok(Math.abs(peaks[1] - 0.8) < 1e-9);
+  assert.ok(Math.abs(peaks[2] - 0.4) < 1e-9);
+  assert.deepEqual(peaksFromSamples([], 4), [0, 0, 0, 0]);
 });
 
 check("Spanish and English dictionaries share the same keys", () => {
