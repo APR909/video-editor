@@ -176,6 +176,27 @@ test.describe("editor polish", () => {
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
+  test("paused preview redraws when hue or vignette changes", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA);
+    const beforeHue = await canvasSignature(page);
+    await page.locator("#filter-hue").evaluate((el) => {
+      el.value = "80";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await expect.poll(async () => canvasSignature(page)).not.toBe(beforeHue);
+    const beforeVignette = await canvasSignature(page);
+    await page.locator("#filter-vignette").evaluate((el) => {
+      el.value = "60";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await expect.poll(async () => canvasSignature(page)).not.toBe(beforeVignette);
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
   test("escapes clip names and overlay text instead of injecting HTML", async ({ page }) => {
     const errors = attachErrorGuards(page);
     const xssClip = path.join(fixturesDir, "clip<img src=x onerror=alert(1)>.mp4");

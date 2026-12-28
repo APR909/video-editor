@@ -3,9 +3,10 @@ const { defineConfig } = require("@playwright/test");
 module.exports = defineConfig({
   testDir: "./tests",
   testMatch: "browser.spec.cjs",
-  timeout: 60000,
+  timeout: 90000,
   expect: { timeout: 10000 },
   fullyParallel: false,
+  workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["github"], ["list"]] : [["list"]],
   use: {

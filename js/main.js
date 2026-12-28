@@ -9,6 +9,7 @@ import {
   incomingFadeDuration, playbackStartAfterFade, resolveLang, isAbortError,
   clipLength, clipSpeed, clipSourceLength, clampSpeed, defaultTransform,
   clampTransform, audioFadeGain, splitClipAtSourceTime,
+  videoFadeAlpha, clampTransitionType, clampHue, clampGradeShift,
 } from "./logic.js";
 import { STORAGE_KEY, translate } from "./i18n.js";
 
@@ -76,6 +77,10 @@ const filterPresetEl = document.getElementById("filter-preset");
 const filterBrightnessEl = document.getElementById("filter-brightness");
 const filterContrastEl = document.getElementById("filter-contrast");
 const filterSaturateEl = document.getElementById("filter-saturate");
+const filterHueEl = document.getElementById("filter-hue");
+const filterTemperatureEl = document.getElementById("filter-temperature");
+const filterTintEl = document.getElementById("filter-tint");
+const filterVignetteEl = document.getElementById("filter-vignette");
 
 const btnExport = document.getElementById("btn-export");
 const btnCancelExport = document.getElementById("btn-cancel-export");
@@ -375,7 +380,9 @@ function makeClip(media, trimStart, trimEnd) {
     speed: 1,
     volume: 1, muted: false,
     transitionOut: 0,
+    transitionType: "dissolve",
     fadeIn: 0, fadeOut: 0,
+    videoFadeIn: 0, videoFadeOut: 0,
     transform: defaultTransform(),
   });
 }
@@ -391,8 +398,11 @@ function snapshotState() {
       volume: clip.volume,
       muted: clip.muted,
       transitionOut: clip.transitionOut || 0,
+      transitionType: clampTransitionType(clip.transitionType),
       fadeIn: clip.fadeIn || 0,
       fadeOut: clip.fadeOut || 0,
+      videoFadeIn: clip.videoFadeIn || 0,
+      videoFadeOut: clip.videoFadeOut || 0,
       transform: clampTransform(clip.transform),
     })),
     overlays: overlays.map((ov) => ({ ...ov })),
@@ -566,8 +576,23 @@ function renderTimeline() {
       const transValue = document.createElement("span");
       transValue.className = "trans-value mono";
       transValue.textContent = `${(clip.transitionOut || 0).toFixed(1)}s`;
-      trans.append(transEl, transValue);
+      const typeEl = document.createElement("select");
+      typeEl.className = "clip-trans-type";
+      typeEl.setAttribute("aria-label", t("timeline.transitionType"));
+      [["dissolve", "timeline.dissolve"], ["fadeblack", "timeline.fadeblack"], ["wipe", "timeline.wipe"]].forEach(([value, key]) => {
+        const option = document.createElement("option");
+        option.value = value;
+        option.textContent = t(key);
+        if (clampTransitionType(clip.transitionType) === value) option.selected = true;
+        typeEl.appendChild(option);
+      });
+      trans.append(transEl, transValue, typeEl);
       info.appendChild(trans);
+      typeEl.addEventListener("change", () => {
+        pushHistory();
+        clip.transitionType = clampTransitionType(typeEl.value);
+        refreshPreviewIfPaused();
+      });
 
       transEl.addEventListener("change", () => pushHistory());
       transEl.addEventListener("input", (e) => {
@@ -673,6 +698,8 @@ function renderInspector() {
     ["speed", "timeline.speed", 0.25, 4, 0.05, clipSpeed(clip)],
     ["fadeIn", "timeline.fadeIn", 0, Math.max(0.1, clipLength(clip)), 0.1, clip.fadeIn || 0],
     ["fadeOut", "timeline.fadeOut", 0, Math.max(0.1, clipLength(clip)), 0.1, clip.fadeOut || 0],
+    ["videoFadeIn", "timeline.videoFadeIn", 0, Math.max(0.1, clipLength(clip)), 0.1, clip.videoFadeIn || 0],
+    ["videoFadeOut", "timeline.videoFadeOut", 0, Math.max(0.1, clipLength(clip)), 0.1, clip.videoFadeOut || 0],
     ["scale", "timeline.scale", 0.25, 3, 0.05, clip.transform.scale],
     ["x", "timeline.posX", -0.5, 0.5, 0.01, clip.transform.x],
     ["y", "timeline.posY", -0.5, 0.5, 0.01, clip.transform.y],
@@ -696,7 +723,7 @@ function renderInspector() {
     input.addEventListener("input", () => {
       const next = parseFloat(input.value);
       if (key === "speed") clip.speed = clampSpeed(next);
-      else if (key === "fadeIn" || key === "fadeOut") clip[key] = Math.max(0, next);
+      else if (key === "fadeIn" || key === "fadeOut" || key === "videoFadeIn" || key === "videoFadeOut") clip[key] = Math.max(0, next);
       else clip.transform = clampTransform({ ...clip.transform, [key]: next });
       updateTotalDuration();
       applyActiveClipVolume();
@@ -855,10 +882,10 @@ function renderOverlays() {
 // FILTERS
 // ============================================================
 const FILTER_PRESETS = {
-  none: { brightness: 100, contrast: 100, saturate: 100 },
-  warm: { brightness: 108, contrast: 105, saturate: 118 },
-  cool: { brightness: 100, contrast: 108, saturate: 88 },
-  bw: { brightness: 105, contrast: 112, saturate: 0 },
+  none: { brightness: 100, contrast: 100, saturate: 100, hue: 0, temperature: 0, tint: 0, vignette: 0 },
+  warm: { brightness: 108, contrast: 105, saturate: 118, hue: 0, temperature: 18, tint: 0, vignette: 8 },
+  cool: { brightness: 100, contrast: 108, saturate: 88, hue: 0, temperature: -16, tint: 0, vignette: 6 },
+  bw: { brightness: 105, contrast: 112, saturate: 0, hue: 0, temperature: 0, tint: 0, vignette: 12 },
 };
 
 function applyPreset(name) {
@@ -867,13 +894,17 @@ function applyPreset(name) {
   filterBrightnessEl.value = p.brightness;
   filterContrastEl.value = p.contrast;
   filterSaturateEl.value = p.saturate;
+  filterHueEl.value = p.hue;
+  filterTemperatureEl.value = p.temperature;
+  filterTintEl.value = p.tint;
+  filterVignetteEl.value = p.vignette;
 }
 
 filterPresetEl.addEventListener("change", () => {
   if (filterPresetEl.value !== "custom") applyPreset(filterPresetEl.value);
   refreshPreviewIfPaused();
 });
-[filterBrightnessEl, filterContrastEl, filterSaturateEl].forEach((el) => {
+[filterBrightnessEl, filterContrastEl, filterSaturateEl, filterHueEl, filterTemperatureEl, filterTintEl, filterVignetteEl].forEach((el) => {
   el.addEventListener("input", () => {
     filterPresetEl.value = "custom";
     refreshPreviewIfPaused();
@@ -881,7 +912,39 @@ filterPresetEl.addEventListener("change", () => {
 });
 
 function getCanvasFilter() {
-  return `brightness(${filterBrightnessEl.value}%) contrast(${filterContrastEl.value}%) saturate(${filterSaturateEl.value}%)`;
+  return `brightness(${filterBrightnessEl.value}%) contrast(${filterContrastEl.value}%) saturate(${filterSaturateEl.value}%) hue-rotate(${clampHue(filterHueEl.value)}deg)`;
+}
+
+function applyGradeAndVignette(targetCtx, w, h) {
+  const temperature = clampGradeShift(filterTemperatureEl.value);
+  const tint = clampGradeShift(filterTintEl.value);
+  if (temperature || tint) {
+    const image = targetCtx.getImageData(0, 0, w, h);
+    const data = image.data;
+    for (let i = 0; i < data.length; i += 4) {
+      data[i] = Math.max(0, Math.min(255, data[i] + temperature));
+      data[i + 1] = Math.max(0, Math.min(255, data[i + 1] + tint));
+      data[i + 2] = Math.max(0, Math.min(255, data[i + 2] - temperature));
+    }
+    targetCtx.putImageData(image, 0, 0);
+  }
+  const vignette = Math.max(0, Math.min(80, Number(filterVignetteEl.value) || 0)) / 100;
+  if (vignette > 0) {
+    const gradient = targetCtx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.72);
+    gradient.addColorStop(0, "rgba(0,0,0,0)");
+    gradient.addColorStop(1, `rgba(0,0,0,${vignette})`);
+    targetCtx.fillStyle = gradient;
+    targetCtx.fillRect(0, 0, w, h);
+  }
+}
+
+function drawWipe(targetCtx, source, sw, sh, w, h, progress, clip) {
+  targetCtx.save();
+  targetCtx.beginPath();
+  targetCtx.rect(0, 0, w * Math.max(0, Math.min(1, progress)), h);
+  targetCtx.clip();
+  drawSourceTransformed(targetCtx, source, sw, sh, w, h, 1, clip?.transform);
+  targetCtx.restore();
 }
 
 // ============================================================
@@ -1044,14 +1107,31 @@ function drawCurrentFrame() {
   if (inTransition) {
     if (!transitionPrepared) activateTransition();
     const p = Math.max(0, Math.min(1, 1 - timeLeft / transDur));
-    drawVideoLetterboxed(sourceVideo, w, h, 1 - p, clip);
-    drawVideoLetterboxed(sourceVideoB, w, h, p, clips[activeClipIndex + 1]);
+    const nextClip = clips[activeClipIndex + 1];
+    const type = clampTransitionType(clip.transitionType);
+    const outAlpha = videoFadeAlpha(clip, sourceVideo.currentTime);
+    const inAlpha = videoFadeAlpha(nextClip, sourceVideoB.currentTime || nextClip.trimStart);
+    if (type === "wipe") {
+      drawVideoLetterboxed(sourceVideo, w, h, outAlpha, clip);
+      if (sourceVideoB.readyState >= 2) {
+        drawWipe(ctx, sourceVideoB, sourceVideoB.videoWidth || w, sourceVideoB.videoHeight || h, w, h, p, nextClip);
+      }
+    } else if (type === "fadeblack") {
+      if (p < 0.5) drawVideoLetterboxed(sourceVideo, w, h, outAlpha * (1 - p * 2), clip);
+      else drawVideoLetterboxed(sourceVideoB, w, h, inAlpha * ((p - 0.5) * 2), nextClip);
+    } else {
+      drawVideoLetterboxed(sourceVideo, w, h, outAlpha * (1 - p), clip);
+      drawVideoLetterboxed(sourceVideoB, w, h, inAlpha * p, nextClip);
+    }
   } else {
     if (transitionPrepared) { sourceVideoB.pause(); transitionPrepared = false; }
-    if (sourceVideo.readyState >= 2) drawVideoLetterboxed(sourceVideo, w, h, 1, clip);
+    if (sourceVideo.readyState >= 2) {
+      drawVideoLetterboxed(sourceVideo, w, h, videoFadeAlpha(clip, sourceVideo.currentTime), clip);
+    }
   }
 
   ctx.restore();
+  applyGradeAndVignette(ctx, w, h);
   const globalTime = sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime);
   applyActiveClipVolume();
   drawOverlaysAt(globalTime);
@@ -1318,9 +1398,10 @@ btnExport.addEventListener("click", async () => {
             sample.draw(frame.getContext("2d"), 0, 0, frame.width, frame.height);
             drawSourceTransformed(
               exportCtx, frame, frame.width, frame.height,
-              outWidth, outHeight, 1, clip.transform
+              outWidth, outHeight, videoFadeAlpha(clip, sample.timestamp), clip.transform
             );
             exportCtx.restore();
+            applyGradeAndVignette(exportCtx, outWidth, outHeight);
 
             const globalTime = globalStart + Math.max(0, (sample.timestamp - normalStart) / speed);
             drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);
@@ -1358,11 +1439,23 @@ btnExport.addEventListener("click", async () => {
 
           const resThis = thisSink ? await thisSink.getCanvas(tThis) : null;
           throwIfAborted(signal);
-          drawCanvasLetterboxed(resThis ? resThis.canvas : null, outWidth, outHeight, 1 - frac, clip);
+          const type = clampTransitionType(clip.transitionType);
+          const thisCanvas = resThis ? resThis.canvas : null;
           const resNext = nextSink ? await nextSink.getCanvas(tNext) : null;
           throwIfAborted(signal);
-          drawCanvasLetterboxed(resNext ? resNext.canvas : null, outWidth, outHeight, frac, nextClip);
+          const nextCanvas = resNext ? resNext.canvas : null;
+          if (type === "wipe") {
+            drawCanvasLetterboxed(thisCanvas, outWidth, outHeight, 1, clip);
+            if (nextCanvas) drawWipe(exportCtx, nextCanvas, nextCanvas.width, nextCanvas.height, outWidth, outHeight, frac, nextClip);
+          } else if (type === "fadeblack") {
+            if (frac < 0.5) drawCanvasLetterboxed(thisCanvas, outWidth, outHeight, 1 - frac * 2, clip);
+            else drawCanvasLetterboxed(nextCanvas, outWidth, outHeight, (frac - 0.5) * 2, nextClip);
+          } else {
+            drawCanvasLetterboxed(thisCanvas, outWidth, outHeight, 1 - frac, clip);
+            drawCanvasLetterboxed(nextCanvas, outWidth, outHeight, frac, nextClip);
+          }
           exportCtx.restore();
+          applyGradeAndVignette(exportCtx, outWidth, outHeight);
 
           const globalTime = blendStart + frac * transOut;
           drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);

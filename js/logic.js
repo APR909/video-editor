@@ -161,3 +161,37 @@ export function resolveLang({ search = "", stored = null, navigatorLanguage = ""
 export function isAbortError(err) {
   return !!err && (err.name === "AbortError" || err.code === 20);
 }
+
+export const TRANSITION_TYPES = ["dissolve", "fadeblack", "wipe"];
+
+export function clampTransitionType(value) {
+  return TRANSITION_TYPES.includes(value) ? value : "dissolve";
+}
+
+export function videoFadeAlpha(clip, sourceTime) {
+  if (!clip) return 1;
+  const speed = clipSpeed(clip);
+  const start = Number(clip.trimStart) || 0;
+  const end = Number(clip.trimEnd) || 0;
+  const timelineLen = clipLength(clip);
+  const local = Math.max(0, ((Number(sourceTime) || 0) - start) / speed);
+  const fadeIn = Math.max(0, Math.min(timelineLen, Number(clip.videoFadeIn) || 0));
+  const fadeOut = Math.max(0, Math.min(timelineLen, Number(clip.videoFadeOut) || 0));
+  let alpha = 1;
+  if (fadeIn > 0 && local < fadeIn) alpha *= local / fadeIn;
+  const remaining = Math.max(0, (end - (Number(sourceTime) || 0)) / speed);
+  if (fadeOut > 0 && remaining < fadeOut) alpha *= remaining / fadeOut;
+  return Math.max(0, Math.min(1, alpha));
+}
+
+export function clampHue(value) {
+  const hue = Number(value);
+  if (!Number.isFinite(hue)) return 0;
+  return Math.max(-180, Math.min(180, hue));
+}
+
+export function clampGradeShift(value) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-50, Math.min(50, n));
+}
