@@ -149,6 +149,33 @@ test.describe("editor polish", () => {
     await page.screenshot({ path: `/opt/cursor/artifacts/${shotName}`, fullPage: true });
   });
 
+  test("splits a clip at the playhead and undoes the cut", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA);
+    await page.locator("#seek").evaluate((el) => {
+      el.value = "1";
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.click("#btn-split");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+    await expect(page.locator("#total-duration")).toHaveText("0:02");
+    await page.click("#btn-undo");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+
+    const speed = page.locator("#clip-inspector input").first();
+    await speed.evaluate((el) => {
+      el.value = "2";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await expect(page.locator("#total-duration")).toHaveText("0:01");
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
   test("escapes clip names and overlay text instead of injecting HTML", async ({ page }) => {
     const errors = attachErrorGuards(page);
     const xssClip = path.join(fixturesDir, "clip<img src=x onerror=alert(1)>.mp4");

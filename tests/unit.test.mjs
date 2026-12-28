@@ -9,6 +9,11 @@ import {
   playbackStartAfterFade,
   escapeHtml,
   resolveLang,
+  clipLength,
+  clipSpeed,
+  splitClipAtSourceTime,
+  audioFadeGain,
+  clampTransform,
 } from "../js/logic.js";
 
 const results = [];
@@ -87,6 +92,32 @@ check("language priority is query, then storage, then navigator", () => {
   assert.equal(resolveLang({ search: "", stored: null, navigatorLanguage: "es-ES" }), "es");
   assert.equal(resolveLang({ search: "", stored: null, navigatorLanguage: "fr-FR" }), "es");
   assert.equal(resolveLang({ search: "?lang=de", stored: "nope", navigatorLanguage: "pt-BR" }), "es");
+});
+
+check("speed shortens timeline length and split keeps both halves usable", () => {
+  const clip = { id: 1, trimStart: 0, trimEnd: 4, speed: 2, transitionOut: 0.4, transform: { scale: 1 } };
+  assert.equal(clipSpeed(clip), 2);
+  assert.equal(clipLength(clip), 2);
+  const split = splitClipAtSourceTime(clip, 1.5, 2);
+  assert.ok(split);
+  assert.equal(split.left.trimEnd, 1.5);
+  assert.equal(split.left.transitionOut, 0);
+  assert.equal(split.right.trimStart, 1.5);
+  assert.equal(split.right.id, 2);
+  assert.equal(split.right.transitionOut, 0.4);
+  assert.equal(splitClipAtSourceTime(clip, 0.02, 3), null);
+});
+
+check("audio fades ramp at the clip edges and transforms stay in range", () => {
+  const clip = { trimStart: 0, trimEnd: 4, speed: 1, fadeIn: 1, fadeOut: 1 };
+  assert.equal(audioFadeGain(clip, 0), 0);
+  assert.ok(Math.abs(audioFadeGain(clip, 0.5) - 0.5) < 1e-9);
+  assert.equal(audioFadeGain(clip, 2), 1);
+  assert.ok(Math.abs(audioFadeGain(clip, 3.5) - 0.5) < 1e-9);
+  const transform = clampTransform({ scale: 9, x: 2, cropL: 0.8, cropR: 0.8 });
+  assert.equal(transform.scale, 3);
+  assert.equal(transform.x, 0.5);
+  assert.ok(transform.cropL + transform.cropR <= 0.9 + 1e-9);
 });
 
 check("Spanish and English dictionaries share the same keys", () => {

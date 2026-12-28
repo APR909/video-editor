@@ -7,16 +7,24 @@ import {
 import {
   MEDIA_TIMEOUT_MS, clampTrim, clampAllTransitions, maxTransitionDuration,
   incomingFadeDuration, playbackStartAfterFade, resolveLang, isAbortError,
+  clipLength, clipSpeed, clipSourceLength, clampSpeed, defaultTransform,
+  clampTransform, audioFadeGain, splitClipAtSourceTime,
 } from "./logic.js";
 import { STORAGE_KEY, translate } from "./i18n.js";
 
 // ============================================================
 // STATE
 // ============================================================
-let clips = [];      // { id, file, input, videoTrack, duration, trimStart, trimEnd, thumbUrl, objectUrl, width, height }
+let mediaLibrary = []; // { id, file, input, videoTrack, duration, width, height, thumbUrl, objectUrl }
+let clips = [];      // { id, mediaId, trimStart, trimEnd, speed, volume, muted, transitionOut, fadeIn, fadeOut, transform }
 let overlays = [];   // { id, text, start, end, color, position }
 let nextClipId = 1;
 let nextOverlayId = 1;
+let nextMediaId = 1;
+let selectedClipId = null;
+let undoStack = [];
+let redoStack = [];
+let historyLock = false;
 
 let activeClipIndex = -1;
 let isPlaying = false;
@@ -42,7 +50,12 @@ const fxPanel = document.getElementById("fx-panel");
 const exportPanel = document.getElementById("export-panel");
 
 const clipListEl = document.getElementById("clip-list");
+const clipInspectorEl = document.getElementById("clip-inspector");
 const totalDurationEl = document.getElementById("total-duration");
+const btnUndo = document.getElementById("btn-undo");
+const btnRedo = document.getElementById("btn-redo");
+const btnSplit = document.getElementById("btn-split");
+const btnDeleteClip = document.getElementById("btn-delete-clip");
 
 const canvas = document.getElementById("preview-canvas");
 const ctx = canvas.getContext("2d");
@@ -119,7 +132,10 @@ function setLang(next, { persist = true, updateUrl = false } = {}) {
     } catch { /* ignore malformed URLs */ }
   }
   applyStaticI18n();
-  if (clips.length) renderTimeline();
+  if (clips.length) {
+    renderTimeline();
+    renderInspector();
+  }
   if (overlays.length) renderOverlays();
 }
 
@@ -294,15 +310,14 @@ async function importFiles(files) {
       const thumbUrl = thumbResult ? thumbResult.canvas.toDataURL("image/jpeg", 0.8) : "";
 
       const objectUrl = URL.createObjectURL(file);
-
-      clips.push({
-        id: nextClipId++,
+      const media = {
+        id: nextMediaId++,
         file, input, videoTrack, duration, width, height,
-        trimStart: 0, trimEnd: duration,
         thumbUrl, objectUrl,
-        volume: 1, muted: false,
-        transitionOut: 0,
-      });
+      };
+      mediaLibrary.push(media);
+      pushHistory();
+      clips.push(makeClip(media, 0, duration));
     } catch (err) {
       console.error(err);
       showFileError("import.readError", { name: file.name });
@@ -316,7 +331,9 @@ async function importFiles(files) {
     fxPanel.classList.remove("hidden");
     exportPanel.classList.remove("hidden");
     clampAllTransitions(clips);
+    if (!selectedClipId) selectedClipId = clips[0].id;
     renderTimeline();
+    renderInspector();
     resetPlayhead();
   }
 }
@@ -331,20 +348,130 @@ function formatTime(sec) {
   return `${m}:${s}`;
 }
 
+function mediaOf(clip) {
+  return mediaLibrary.find((item) => item.id === clip?.mediaId) || null;
+}
+
+function hydrateClip(clip) {
+  const media = mediaOf(clip);
+  if (!media) return clip;
+  return Object.assign(clip, {
+    file: media.file,
+    input: media.input,
+    videoTrack: media.videoTrack,
+    duration: media.duration,
+    width: media.width,
+    height: media.height,
+    thumbUrl: media.thumbUrl,
+    objectUrl: media.objectUrl,
+  });
+}
+
+function makeClip(media, trimStart, trimEnd) {
+  return hydrateClip({
+    id: nextClipId++,
+    mediaId: media.id,
+    trimStart, trimEnd,
+    speed: 1,
+    volume: 1, muted: false,
+    transitionOut: 0,
+    fadeIn: 0, fadeOut: 0,
+    transform: defaultTransform(),
+  });
+}
+
+function snapshotState() {
+  return {
+    clips: clips.map((clip) => ({
+      id: clip.id,
+      mediaId: clip.mediaId,
+      trimStart: clip.trimStart,
+      trimEnd: clip.trimEnd,
+      speed: clipSpeed(clip),
+      volume: clip.volume,
+      muted: clip.muted,
+      transitionOut: clip.transitionOut || 0,
+      fadeIn: clip.fadeIn || 0,
+      fadeOut: clip.fadeOut || 0,
+      transform: clampTransform(clip.transform),
+    })),
+    overlays: overlays.map((ov) => ({ ...ov })),
+    selectedClipId,
+    nextClipId,
+    nextOverlayId,
+  };
+}
+
+function restoreState(snap) {
+  historyLock = true;
+  clips = snap.clips.map((clip) => hydrateClip({ ...clip, transform: clampTransform(clip.transform) }));
+  overlays = snap.overlays.map((ov) => ({ ...ov }));
+  selectedClipId = snap.selectedClipId;
+  nextClipId = snap.nextClipId;
+  nextOverlayId = snap.nextOverlayId;
+  historyLock = false;
+  if (clips.length) {
+    timelinePanel.classList.remove("hidden");
+    previewPanel.classList.remove("hidden");
+    fxPanel.classList.remove("hidden");
+    exportPanel.classList.remove("hidden");
+  }
+  afterTimelineMutation();
+  renderOverlays();
+  updateHistoryButtons();
+}
+
+function pushHistory() {
+  if (historyLock) return;
+  undoStack.push(snapshotState());
+  if (undoStack.length > 80) undoStack.shift();
+  redoStack = [];
+  updateHistoryButtons();
+}
+
+function undo() {
+  if (!undoStack.length) return;
+  redoStack.push(snapshotState());
+  restoreState(undoStack.pop());
+}
+
+function redo() {
+  if (!redoStack.length) return;
+  undoStack.push(snapshotState());
+  restoreState(redoStack.pop());
+}
+
+function updateHistoryButtons() {
+  if (btnUndo) btnUndo.disabled = !undoStack.length;
+  if (btnRedo) btnRedo.disabled = !redoStack.length;
+}
+
+function selectedClip() {
+  return clips.find((clip) => clip.id === selectedClipId) || clips[activeClipIndex] || clips[0] || null;
+}
+
 function getTotalDuration() {
   let total = 0;
   clips.forEach((c, i) => {
-    total += Math.max(0, c.trimEnd - c.trimStart);
+    total += clipLength(c);
     if (i < clips.length - 1) total -= (c.transitionOut || 0);
   });
   return Math.max(0, total);
 }
 
 function afterTimelineMutation({ reset = true } = {}) {
+  clips.forEach(hydrateClip);
   clampAllTransitions(clips);
+  if (selectedClipId && !clips.some((clip) => clip.id === selectedClipId)) {
+    selectedClipId = clips[0]?.id ?? null;
+  }
+  if (!selectedClipId && clips.length) selectedClipId = clips[0].id;
   renderTimeline();
+  renderInspector();
+  updateHistoryButtons();
   if (!clips.length) {
     [timelinePanel, previewPanel, fxPanel, exportPanel].forEach((p) => p.classList.add("hidden"));
+    clipInspectorEl?.classList.add("hidden");
     return;
   }
   if (reset) resetPlayhead();
@@ -355,7 +482,15 @@ function renderTimeline() {
   clipListEl.replaceChildren();
   clips.forEach((clip, i) => {
     const row = document.createElement("div");
-    row.className = "clip-row";
+    row.className = "clip-row" + (clip.id === selectedClipId ? " is-selected" : "");
+    row.tabIndex = 0;
+    row.setAttribute("aria-label", t("timeline.select"));
+    row.addEventListener("click", (e) => {
+      if (e.target.closest("button, input, select")) return;
+      selectedClipId = clip.id;
+      renderTimeline();
+      renderInspector();
+    });
 
     const thumb = document.createElement("img");
     thumb.className = "clip-thumb";
@@ -434,6 +569,7 @@ function renderTimeline() {
       trans.append(transEl, transValue);
       info.appendChild(trans);
 
+      transEl.addEventListener("change", () => pushHistory());
       transEl.addEventListener("input", (e) => {
         clip.transitionOut = parseFloat(e.target.value) || 0;
         clampAllTransitions(clips);
@@ -470,12 +606,14 @@ function renderTimeline() {
     row.append(thumb, info, actions);
 
     trimStart.addEventListener("change", (e) => {
+      pushHistory();
       const next = clampTrim(clip.duration, parseFloat(e.target.value) || 0, clip.trimEnd);
       clip.trimStart = Math.min(next.trimStart, clip.trimEnd - 0.1);
       e.target.value = clip.trimStart.toFixed(1);
       afterTimelineMutation();
     });
     trimEnd.addEventListener("change", (e) => {
+      pushHistory();
       const next = clampTrim(clip.duration, clip.trimStart, parseFloat(e.target.value) || clip.duration);
       clip.trimEnd = Math.max(next.trimEnd, clip.trimStart + 0.1);
       e.target.value = clip.trimEnd.toFixed(1);
@@ -483,20 +621,23 @@ function renderTimeline() {
     });
     up.addEventListener("click", () => {
       if (i === 0) return;
+      pushHistory();
       [clips[i - 1], clips[i]] = [clips[i], clips[i - 1]];
       afterTimelineMutation();
     });
     down.addEventListener("click", () => {
       if (i === clips.length - 1) return;
+      pushHistory();
       [clips[i + 1], clips[i]] = [clips[i], clips[i + 1]];
       afterTimelineMutation();
     });
     remove.addEventListener("click", () => {
-      URL.revokeObjectURL(clip.objectUrl);
+      pushHistory();
       clips.splice(i, 1);
       afterTimelineMutation();
     });
     muteBtn.addEventListener("click", () => {
+      pushHistory();
       clip.muted = !clip.muted;
       renderTimeline();
       applyActiveClipVolume();
@@ -516,6 +657,106 @@ function updateTotalDuration() {
   totalDurationEl.textContent = formatTime(total);
   seekEl.max = total;
   timeDurationEl.textContent = formatTime(total);
+}
+
+function renderInspector() {
+  if (!clipInspectorEl) return;
+  const clip = clips.find((item) => item.id === selectedClipId);
+  clipInspectorEl.replaceChildren();
+  if (!clip) {
+    clipInspectorEl.classList.add("hidden");
+    return;
+  }
+  clipInspectorEl.classList.remove("hidden");
+  clip.transform = clampTransform(clip.transform);
+  const fields = [
+    ["speed", "timeline.speed", 0.25, 4, 0.05, clipSpeed(clip)],
+    ["fadeIn", "timeline.fadeIn", 0, Math.max(0.1, clipLength(clip)), 0.1, clip.fadeIn || 0],
+    ["fadeOut", "timeline.fadeOut", 0, Math.max(0.1, clipLength(clip)), 0.1, clip.fadeOut || 0],
+    ["scale", "timeline.scale", 0.25, 3, 0.05, clip.transform.scale],
+    ["x", "timeline.posX", -0.5, 0.5, 0.01, clip.transform.x],
+    ["y", "timeline.posY", -0.5, 0.5, 0.01, clip.transform.y],
+    ["cropL", "timeline.cropL", 0, 0.45, 0.01, clip.transform.cropL],
+    ["cropR", "timeline.cropR", 0, 0.45, 0.01, clip.transform.cropR],
+    ["cropT", "timeline.cropT", 0, 0.45, 0.01, clip.transform.cropT],
+    ["cropB", "timeline.cropB", 0, 0.45, 0.01, clip.transform.cropB],
+  ];
+  fields.forEach(([key, label, min, max, step, value]) => {
+    const wrap = document.createElement("label");
+    const caption = document.createElement("span");
+    caption.textContent = t(label);
+    const input = document.createElement("input");
+    input.type = "range";
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    input.value = String(value);
+    input.setAttribute("aria-label", t(label));
+    input.addEventListener("change", () => pushHistory());
+    input.addEventListener("input", () => {
+      const next = parseFloat(input.value);
+      if (key === "speed") clip.speed = clampSpeed(next);
+      else if (key === "fadeIn" || key === "fadeOut") clip[key] = Math.max(0, next);
+      else clip.transform = clampTransform({ ...clip.transform, [key]: next });
+      updateTotalDuration();
+      applyActiveClipVolume();
+      if (isPlaying && key === "speed") sourceVideo.playbackRate = clipSpeed(clips[activeClipIndex] || clip);
+      refreshPreviewIfPaused();
+    });
+    wrap.append(caption, input);
+    clipInspectorEl.appendChild(wrap);
+  });
+}
+
+function currentPlayheadTime() {
+  const value = parseFloat(seekEl.value);
+  return Number.isFinite(value) ? value : 0;
+}
+
+function splitAtPlayhead() {
+  if (!clips.length) return;
+  const time = currentPlayheadTime();
+  const { index, localTime } = globalTimeToClip(time);
+  const clip = clips[index];
+  const split = splitClipAtSourceTime(clip, localTime, nextClipId);
+  if (!split) return;
+  pushHistory();
+  nextClipId++;
+  const left = hydrateClip(split.left);
+  const right = hydrateClip(split.right);
+  clips.splice(index, 1, left, right);
+  selectedClipId = right.id;
+  afterTimelineMutation({ reset: false });
+  seekToGlobalTime(time).then(() => drawCurrentFrame()).catch((err) => console.error(err));
+}
+
+function rippleDeleteSelected() {
+  const clip = clips.find((item) => item.id === selectedClipId);
+  if (!clip) return;
+  pushHistory();
+  const index = clips.indexOf(clip);
+  clips.splice(index, 1);
+  selectedClipId = clips[Math.min(index, clips.length - 1)]?.id ?? null;
+  afterTimelineMutation();
+}
+
+function isTypingTarget(el) {
+  if (!el) return false;
+  const tag = el.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el.isContentEditable;
+}
+
+async function nudgePlayhead(delta) {
+  if (!clips.length) return;
+  const next = Math.max(0, Math.min(getTotalDuration(), currentPlayheadTime() + delta));
+  seekEl.value = String(next);
+  timeCurrentEl.textContent = formatTime(next);
+  try {
+    await seekToGlobalTime(next);
+    drawCurrentFrame();
+  } catch (err) {
+    console.error(err);
+  }
 }
 
 // ============================================================
@@ -651,8 +892,8 @@ function globalTimeToClip(t) {
   for (let i = clips.length - 1; i >= 0; i--) {
     const start = clipGlobalStart(i);
     if (t >= start || i === 0) {
-      const len = clips[i].trimEnd - clips[i].trimStart;
-      const local = clips[i].trimStart + Math.max(0, Math.min(len, t - start));
+      const len = clipLength(clips[i]);
+      const local = clips[i].trimStart + Math.max(0, Math.min(len, t - start)) * clipSpeed(clips[i]);
       return { index: i, localTime: local, clipGlobalStart: start };
     }
   }
@@ -662,10 +903,16 @@ function globalTimeToClip(t) {
 function clipGlobalStart(index) {
   let acc = 0;
   for (let i = 0; i < index; i++) {
-    acc += clips[i].trimEnd - clips[i].trimStart;
+    acc += clipLength(clips[i]);
     acc -= (clips[i].transitionOut || 0);
   }
   return acc;
+}
+
+function sourceTimeToGlobal(index, sourceTime) {
+  const clip = clips[index];
+  if (!clip) return 0;
+  return clipGlobalStart(index) + Math.max(0, (sourceTime - clip.trimStart) / clipSpeed(clip));
 }
 
 // ============================================================
@@ -681,7 +928,9 @@ function drawOverlaysAt(globalTime) {
 function applyActiveClipVolume() {
   const clip = clips[activeClipIndex];
   if (!clip) return;
-  sourceVideo.volume = clip.muted ? 0 : clip.volume;
+  const fade = audioFadeGain(clip, sourceVideo.currentTime || clip.trimStart);
+  sourceVideo.volume = clip.muted ? 0 : clip.volume * fade;
+  sourceVideo.playbackRate = clipSpeed(clip);
 }
 
 function resetPlayhead() {
@@ -701,11 +950,16 @@ function resetPlayhead() {
 }
 
 async function loadClipInto(media, clip) {
-  if (media.dataset.clipId === String(clip.id) && media.readyState >= 1) return;
+  hydrateClip(clip);
+  if (media.dataset.mediaId === String(clip.mediaId) && media.readyState >= 1) {
+    media.playbackRate = clipSpeed(clip);
+    return;
+  }
   const pending = waitForMediaEvent(media, "loadedmetadata");
   media.src = clip.objectUrl;
-  media.dataset.clipId = String(clip.id);
+  media.dataset.mediaId = String(clip.mediaId);
   await pending;
+  media.playbackRate = clipSpeed(clip);
 }
 
 async function seekToGlobalTime(time) {
@@ -725,14 +979,26 @@ async function seekToGlobalTime(time) {
 let transitionPrepared = false;
 let preloadedForClip = -1; // which clip index we've already preloaded sourceVideoB for
 
-function drawVideoLetterboxed(video, w, h, alpha) {
+function drawSourceTransformed(targetCtx, source, sw, sh, w, h, alpha, transform) {
+  if (!source || alpha <= 0) return;
+  const tf = clampTransform(transform);
+  const sx = sw * tf.cropL;
+  const sy = sh * tf.cropT;
+  const cw = Math.max(1, sw * (1 - tf.cropL - tf.cropR));
+  const ch = Math.max(1, sh * (1 - tf.cropT - tf.cropB));
+  const fit = Math.min(w / cw, h / ch) * tf.scale;
+  const dw = cw * fit, dh = ch * fit;
+  const dx = (w - dw) / 2 + tf.x * w;
+  const dy = (h - dh) / 2 + tf.y * h;
+  targetCtx.globalAlpha = alpha;
+  targetCtx.drawImage(source, sx, sy, cw, ch, dx, dy, dw, dh);
+  targetCtx.globalAlpha = 1;
+}
+
+function drawVideoLetterboxed(video, w, h, alpha, clip) {
   if (video.readyState < 2 || alpha <= 0) return;
   const vw = video.videoWidth || w, vh = video.videoHeight || h;
-  const scale = Math.min(w / vw, h / vh);
-  const dw = vw * scale, dh = vh * scale;
-  ctx.globalAlpha = alpha;
-  ctx.drawImage(video, (w - dw) / 2, (h - dh) / 2, dw, dh);
-  ctx.globalAlpha = 1;
+  drawSourceTransformed(ctx, video, vw, vh, w, h, alpha, clip?.transform);
 }
 
 function preloadNextClipForTransition() {
@@ -741,8 +1007,10 @@ function preloadNextClipForTransition() {
   if (preloadedForClip === activeClipIndex) return;
   preloadedForClip = activeClipIndex;
   const next = clips[activeClipIndex + 1];
+  hydrateClip(next);
   sourceVideoB.src = next.objectUrl;
-  sourceVideoB.dataset.clipId = String(next.id);
+  sourceVideoB.dataset.mediaId = String(next.mediaId);
+  sourceVideoB.playbackRate = clipSpeed(next);
   sourceVideoB.load();
 }
 
@@ -769,22 +1037,23 @@ function drawCurrentFrame() {
   const clip = clips[activeClipIndex];
   const transDur = clip ? (clip.transitionOut || 0) : 0;
   const hasNext = activeClipIndex >= 0 && activeClipIndex < clips.length - 1;
-  const timeLeft = clip ? clip.trimEnd - sourceVideo.currentTime : Infinity;
+  const timeLeft = clip ? (clip.trimEnd - sourceVideo.currentTime) / clipSpeed(clip) : Infinity;
   const inTransition = hasNext && transDur > 0 && timeLeft <= transDur && timeLeft > -0.2;
   if (hasNext && transDur > 0 && timeLeft <= transDur + 0.6) preloadNextClipForTransition();
 
   if (inTransition) {
     if (!transitionPrepared) activateTransition();
     const p = Math.max(0, Math.min(1, 1 - timeLeft / transDur));
-    drawVideoLetterboxed(sourceVideo, w, h, 1 - p);
-    drawVideoLetterboxed(sourceVideoB, w, h, p);
+    drawVideoLetterboxed(sourceVideo, w, h, 1 - p, clip);
+    drawVideoLetterboxed(sourceVideoB, w, h, p, clips[activeClipIndex + 1]);
   } else {
     if (transitionPrepared) { sourceVideoB.pause(); transitionPrepared = false; }
-    if (sourceVideo.readyState >= 2) drawVideoLetterboxed(sourceVideo, w, h, 1);
+    if (sourceVideo.readyState >= 2) drawVideoLetterboxed(sourceVideo, w, h, 1, clip);
   }
 
   ctx.restore();
-  const globalTime = clipGlobalStart(activeClipIndex) + (sourceVideo.currentTime - (clips[activeClipIndex]?.trimStart || 0));
+  const globalTime = sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime);
+  applyActiveClipVolume();
   drawOverlaysAt(globalTime);
 }
 
@@ -806,6 +1075,7 @@ btnPlay.addEventListener("click", async () => {
     iconPlay.classList.add("hidden");
     iconPause.classList.remove("hidden");
     btnPlay.setAttribute("aria-label", t("preview.pause"));
+    applyActiveClipVolume();
     await sourceVideo.play();
     playLoop();
   } catch (err) {
@@ -825,7 +1095,7 @@ function playLoop() {
     advanceToNextClip();
     return;
   }
-  const globalTime = clipGlobalStart(activeClipIndex) + (sourceVideo.currentTime - clip.trimStart);
+  const globalTime = sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime);
   if (!isSeeking) {
     seekEl.value = globalTime;
     timeCurrentEl.textContent = formatTime(globalTime);
@@ -861,6 +1131,7 @@ async function advanceToNextClip() {
     sourceVideoB.pause();
     await seekMedia(sourceVideo, startAt);
     if (isPlaying) {
+      applyActiveClipVolume();
       await sourceVideo.play();
       rafId = requestAnimationFrame(playLoop);
     }
@@ -891,6 +1162,7 @@ seekEl.addEventListener("change", async () => {
   isSeeking = false;
   if (wasPlaying) {
     isPlaying = true;
+    applyActiveClipVolume();
     await sourceVideo.play();
     playLoop();
   } else {
@@ -990,23 +1262,45 @@ btnExport.addEventListener("click", async () => {
     const totalDuration = getTotalDuration();
     let processedDuration = 0;
 
-    function drawCanvasLetterboxed(srcCanvas, w, h, alpha) {
+    function drawCanvasLetterboxed(srcCanvas, w, h, alpha, clip) {
       if (!srcCanvas || alpha <= 0) return;
-      const scale = Math.min(w / srcCanvas.width, h / srcCanvas.height);
-      const dw = srcCanvas.width * scale, dh = srcCanvas.height * scale;
-      exportCtx.globalAlpha = alpha;
-      exportCtx.drawImage(srcCanvas, (w - dw) / 2, (h - dh) / 2, dw, dh);
-      exportCtx.globalAlpha = 1;
+      drawSourceTransformed(exportCtx, srcCanvas, srcCanvas.width, srcCanvas.height, w, h, alpha, clip?.transform);
+    }
+
+    async function retimeAudioBuffer(buf, speed) {
+      if (Math.abs(speed - 1) < 0.001) return buf;
+      const frames = Math.max(1, Math.round(buf.length / speed));
+      const offline = new OfflineAudioContext(buf.numberOfChannels, frames, buf.sampleRate);
+      const src = offline.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = speed;
+      src.connect(offline.destination);
+      src.start();
+      return offline.startRendering();
+    }
+
+    function applyClipAudioGain(buf, clip, sourceTime) {
+      const fade = audioFadeGain(clip, sourceTime);
+      const gain = (clip.muted ? 0 : clip.volume) * fade;
+      if (gain === 1) return buf;
+      for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+        const data = buf.getChannelData(ch);
+        for (let i = 0; i < data.length; i++) data[i] *= gain;
+        buf.copyToChannel(data, ch);
+      }
+      return buf;
     }
 
     for (let ci = 0; ci < clips.length; ci++) {
       throwIfAborted(signal);
       const clip = clips[ci];
+      hydrateClip(clip);
+      const speed = clipSpeed(clip);
       const transIn = ci > 0 ? (clips[ci - 1].transitionOut || 0) : 0;
       const transOut = ci < clips.length - 1 ? (clip.transitionOut || 0) : 0;
       const globalStart = processedDuration;
-      const normalStart = clip.trimStart + transIn;
-      const normalEnd = clip.trimEnd - transOut;
+      const normalStart = clip.trimStart + transIn * speed;
+      const normalEnd = clip.trimEnd - transOut * speed;
 
       const decodable = await clip.videoTrack.canDecode();
       if (decodable && normalEnd > normalStart) {
@@ -1018,16 +1312,21 @@ btnExport.addEventListener("click", async () => {
             exportCtx.filter = getCanvasFilter();
             exportCtx.fillStyle = "#000";
             exportCtx.fillRect(0, 0, outWidth, outHeight);
-            const scale = Math.min(outWidth / sample.displayWidth, outHeight / sample.displayHeight);
-            const dw = sample.displayWidth * scale, dh = sample.displayHeight * scale;
-            sample.draw(exportCtx, (outWidth - dw) / 2, (outHeight - dh) / 2, dw, dh);
+            const frame = document.createElement("canvas");
+            frame.width = sample.displayWidth;
+            frame.height = sample.displayHeight;
+            sample.draw(frame.getContext("2d"), 0, 0, frame.width, frame.height);
+            drawSourceTransformed(
+              exportCtx, frame, frame.width, frame.height,
+              outWidth, outHeight, 1, clip.transform
+            );
             exportCtx.restore();
 
-            const globalTime = globalStart + Math.max(0, sample.timestamp - normalStart);
+            const globalTime = globalStart + Math.max(0, (sample.timestamp - normalStart) / speed);
             drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);
 
-            const outTimestamp = globalStart + Math.max(0, sample.timestamp - normalStart);
-            await videoSource.add(outTimestamp, sample.duration);
+            const outTimestamp = globalStart + Math.max(0, (sample.timestamp - normalStart) / speed);
+            await videoSource.add(outTimestamp, Math.max(1 / 120, (sample.duration || 1 / 30) / speed));
 
             processedDuration = Math.max(processedDuration, outTimestamp);
             setExportProgress(totalDuration ? processedDuration / totalDuration : 0);
@@ -1044,13 +1343,13 @@ btnExport.addEventListener("click", async () => {
         const thisSink = decodable ? new CanvasSink(clip.videoTrack, { width: outWidth }) : null;
         const nextDecodable = await nextClip.videoTrack.canDecode();
         const nextSink = nextDecodable ? new CanvasSink(nextClip.videoTrack, { width: outWidth }) : null;
-        const blendStart = globalStart + (normalEnd - normalStart);
+        const blendStart = globalStart + Math.max(0, (normalEnd - normalStart) / speed);
 
         for (let s = 0; s <= steps; s++) {
           throwIfAborted(signal);
           const frac = s / steps;
-          const tThis = clip.trimEnd - transOut + frac * transOut;
-          const tNext = nextClip.trimStart + frac * transOut;
+          const tThis = clip.trimEnd - transOut * speed + frac * transOut * speed;
+          const tNext = nextClip.trimStart + frac * transOut * clipSpeed(nextClip);
 
           exportCtx.save();
           exportCtx.filter = getCanvasFilter();
@@ -1059,10 +1358,10 @@ btnExport.addEventListener("click", async () => {
 
           const resThis = thisSink ? await thisSink.getCanvas(tThis) : null;
           throwIfAborted(signal);
-          drawCanvasLetterboxed(resThis ? resThis.canvas : null, outWidth, outHeight, 1 - frac);
+          drawCanvasLetterboxed(resThis ? resThis.canvas : null, outWidth, outHeight, 1 - frac, clip);
           const resNext = nextSink ? await nextSink.getCanvas(tNext) : null;
           throwIfAborted(signal);
-          drawCanvasLetterboxed(resNext ? resNext.canvas : null, outWidth, outHeight, frac);
+          drawCanvasLetterboxed(resNext ? resNext.canvas : null, outWidth, outHeight, frac, nextClip);
           exportCtx.restore();
 
           const globalTime = blendStart + frac * transOut;
@@ -1079,23 +1378,15 @@ btnExport.addEventListener("click", async () => {
       if (audioSource) {
         const audioTrack = await clip.input.getPrimaryAudioTrack();
         const audioDecodable = audioTrack && (await audioTrack.canDecode());
-        const clipVol = clip.muted ? 0 : clip.volume;
-        const audioStart = clip.trimStart + transIn;
-        const audioLen = Math.max(0, clip.trimEnd - audioStart);
+        const audioStart = clip.trimStart + transIn * speed;
+        const audioLen = Math.max(0, (clip.trimEnd - audioStart) / speed);
         if (audioDecodable && audioLen > 0) {
           const sink = new AudioSampleSink(audioTrack);
           for await (const sample of sink.samples(audioStart, clip.trimEnd)) {
             try {
               throwIfAborted(signal);
-              const buf = sample.toAudioBuffer();
-              if (clipVol !== 1) {
-                for (let ch = 0; ch < buf.numberOfChannels; ch++) {
-                  const data = buf.getChannelData(ch);
-                  for (let i = 0; i < data.length; i++) data[i] *= clipVol;
-                  buf.copyToChannel(data, ch);
-                }
-              }
-              await audioSource.add(buf);
+              const buf = applyClipAudioGain(sample.toAudioBuffer(), clip, sample.timestamp);
+              await audioSource.add(await retimeAudioBuffer(buf, speed));
             } finally {
               sample.close();
             }
@@ -1106,7 +1397,7 @@ btnExport.addEventListener("click", async () => {
         }
       }
 
-      processedDuration = globalStart + (normalEnd - normalStart) + transOut;
+      processedDuration = globalStart + Math.max(0, (normalEnd - normalStart) / speed) + transOut;
       setExportProgress(totalDuration ? processedDuration / totalDuration : 0);
     }
 
@@ -1139,6 +1430,51 @@ btnExport.addEventListener("click", async () => {
   } finally {
     exportAbort = null;
     setExportUiRunning(false);
+  }
+});
+
+btnUndo?.addEventListener("click", undo);
+btnRedo?.addEventListener("click", redo);
+btnSplit?.addEventListener("click", splitAtPlayhead);
+btnDeleteClip?.addEventListener("click", rippleDeleteSelected);
+
+document.addEventListener("keydown", (e) => {
+  if (isTypingTarget(e.target)) return;
+  const mod = e.metaKey || e.ctrlKey;
+  if (mod && e.key.toLowerCase() === "z") {
+    e.preventDefault();
+    if (e.shiftKey) redo();
+    else undo();
+    return;
+  }
+  if (mod && e.key.toLowerCase() === "y") {
+    e.preventDefault();
+    redo();
+    return;
+  }
+  if (!clips.length) return;
+  if (e.key === " " && e.target !== dropzone && !dropzone.contains(e.target)) {
+    e.preventDefault();
+    btnPlay.click();
+    return;
+  }
+  if (e.key === "b" || e.key === "B") {
+    e.preventDefault();
+    splitAtPlayhead();
+    return;
+  }
+  if (e.key === "Delete" || e.key === "Backspace") {
+    e.preventDefault();
+    rippleDeleteSelected();
+    return;
+  }
+  if (e.key === "ArrowLeft") {
+    e.preventDefault();
+    nudgePlayhead(-1 / 30);
+  }
+  if (e.key === "ArrowRight") {
+    e.preventDefault();
+    nudgePlayhead(1 / 30);
   }
 });
 

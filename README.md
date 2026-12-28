@@ -9,7 +9,8 @@ Interfaz en español e inglés (`ES` / `EN` en la cabecera, o `?lang=en` / `?lan
 ## Qué hace
 
 - Importa uno o varios vídeos (arrastrar o elegir archivos).
-- Recorta cada clip, reordénalos, silencia o ajusta el volumen.
+- Recorta cada clip, córtalo en el cabezal, reordénalos, silencia o ajusta el volumen.
+- Deshacer y rehacer, velocidad, escala, posición, recorte de encuadre y fundidos de audio.
 - Fundidos cruzados entre clips consecutivos.
 - Rótulos de texto con inicio, fin, posición y color.
 - Filtros de brillo, contraste y saturación, con preajustes.

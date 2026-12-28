@@ -28,9 +28,89 @@ export function clampTrim(duration, trimStart, trimEnd) {
   return { trimStart: start, trimEnd: end };
 }
 
-export function clipLength(clip) {
+export const MIN_SPEED = 0.25;
+export const MAX_SPEED = 4;
+
+export function clipSpeed(clip) {
+  const speed = Number(clip?.speed);
+  if (!Number.isFinite(speed) || speed <= 0) return 1;
+  return Math.min(MAX_SPEED, Math.max(MIN_SPEED, speed));
+}
+
+export function clipSourceLength(clip) {
   if (!clip) return 0;
   return Math.max(0, (Number(clip.trimEnd) || 0) - (Number(clip.trimStart) || 0));
+}
+
+export function clipLength(clip) {
+  return clipSourceLength(clip) / clipSpeed(clip);
+}
+
+export function clampSpeed(value) {
+  return clipSpeed({ speed: value });
+}
+
+export function defaultTransform() {
+  return { scale: 1, x: 0, y: 0, cropL: 0, cropR: 0, cropT: 0, cropB: 0 };
+}
+
+export function clampTransform(transform) {
+  const src = transform && typeof transform === "object" ? transform : {};
+  const num = (value, fallback) => (Number.isFinite(Number(value)) ? Number(value) : fallback);
+  const crop = (value) => Math.max(0, Math.min(0.45, num(value, 0)));
+  let cropL = crop(src.cropL);
+  let cropR = crop(src.cropR);
+  let cropT = crop(src.cropT);
+  let cropB = crop(src.cropB);
+  if (cropL + cropR > 0.9) {
+    const scale = 0.9 / (cropL + cropR);
+    cropL *= scale;
+    cropR *= scale;
+  }
+  if (cropT + cropB > 0.9) {
+    const scale = 0.9 / (cropT + cropB);
+    cropT *= scale;
+    cropB *= scale;
+  }
+  return {
+    scale: Math.max(0.25, Math.min(3, num(src.scale, 1))),
+    x: Math.max(-0.5, Math.min(0.5, num(src.x, 0))),
+    y: Math.max(-0.5, Math.min(0.5, num(src.y, 0))),
+    cropL, cropR, cropT, cropB,
+  };
+}
+
+export function audioFadeGain(clip, sourceTime) {
+  if (!clip) return 0;
+  const speed = clipSpeed(clip);
+  const start = Number(clip.trimStart) || 0;
+  const end = Number(clip.trimEnd) || 0;
+  const timelineLen = clipLength(clip);
+  const local = Math.max(0, ((Number(sourceTime) || 0) - start) / speed);
+  const fadeIn = Math.max(0, Math.min(timelineLen, Number(clip.fadeIn) || 0));
+  const fadeOut = Math.max(0, Math.min(timelineLen, Number(clip.fadeOut) || 0));
+  let gain = 1;
+  if (fadeIn > 0 && local < fadeIn) gain *= local / fadeIn;
+  const remaining = Math.max(0, (end - (Number(sourceTime) || 0)) / speed);
+  if (fadeOut > 0 && remaining < fadeOut) gain *= remaining / fadeOut;
+  return Math.max(0, Math.min(1, gain));
+}
+
+export function splitClipAtSourceTime(clip, sourceTime, nextId) {
+  if (!clip) return null;
+  const t = Number(sourceTime);
+  const start = Number(clip.trimStart) || 0;
+  const end = Number(clip.trimEnd) || 0;
+  if (!Number.isFinite(t) || t < start + MIN_CLIP_LENGTH || t > end - MIN_CLIP_LENGTH) return null;
+  const left = { ...clip, trimEnd: t, transitionOut: 0 };
+  const right = {
+    ...clip,
+    id: nextId,
+    trimStart: t,
+    transitionOut: clip.transitionOut || 0,
+    transform: { ...(clip.transform || defaultTransform()) },
+  };
+  return { left, right };
 }
 
 export function maxTransitionDuration(clip, nextClip) {
@@ -64,7 +144,7 @@ export function incomingFadeDuration(clips, index) {
 export function playbackStartAfterFade(clip, incomingFade) {
   if (!clip) return 0;
   const fade = Math.max(0, Number(incomingFade) || 0);
-  const start = (Number(clip.trimStart) || 0) + fade;
+  const start = (Number(clip.trimStart) || 0) + fade * clipSpeed(clip);
   const end = Number(clip.trimEnd);
   if (!Number.isFinite(end)) return start;
   return Math.min(end, Math.max(Number(clip.trimStart) || 0, start));
