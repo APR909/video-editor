@@ -59,8 +59,15 @@
   <section class="panel hidden" id="timeline-panel">
     <p class="eyebrow mono" data-i18n="timeline.eyebrow">// línea de tiempo</p>
     <h2 data-i18n="timeline.title">Clips</h2>
-    <p class="panel-note" data-i18n="timeline.note">Recorta cada clip, reordénalos, o quítalos. La duración total se actualiza abajo.</p>
+    <p class="panel-note" data-i18n="timeline.note">Recorta cada clip, córtalo en el cabezal, reordénalo o quítalo. Atajos: espacio reproduce, B corta, Supr borra, Ctrl/Cmd+Z deshace.</p>
+    <div class="timeline-toolbar">
+      <button id="btn-undo" class="btn-secondary" type="button" data-i18n="timeline.undo" disabled>Deshacer</button>
+      <button id="btn-redo" class="btn-secondary" type="button" data-i18n="timeline.redo" disabled>Rehacer</button>
+      <button id="btn-split" class="btn-secondary" type="button" data-i18n="timeline.split">Cortar</button>
+      <button id="btn-delete-clip" class="btn-secondary" type="button" data-i18n="timeline.delete">Borrar</button>
+    </div>
     <div id="clip-list" class="clip-list"></div>
+    <div id="clip-inspector" class="clip-inspector hidden"></div>
     <p class="total-duration mono"><span data-i18n="timeline.total">Duración total:</span> <span id="total-duration">0:00</span></p>
   </section>
 
