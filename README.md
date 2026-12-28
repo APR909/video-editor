@@ -13,7 +13,8 @@ Interfaz en español e inglés (`ES` / `EN` en la cabecera, o `?lang=en` / `?lan
 - Deshacer y rehacer, velocidad, escala, posición, recorte de encuadre y fundidos de audio.
 - Fundidos cruzados entre clips consecutivos.
 - Rótulos de texto con inicio, fin, posición y color.
-- Filtros de brillo, contraste y saturación, con preajustes.
+- Filtros de brillo, contraste, saturación, tono, temperatura, matiz y viñeta, con preajustes.
+- Fundidos de imagen y transiciones de fundido cruzado, fundido a negro o barrido.
 - Vista previa en canvas y exportación local del resultado.
 
 Todo el procesamiento ocurre en tu dispositivo. Los archivos originales no se modifican.

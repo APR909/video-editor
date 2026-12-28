@@ -14,6 +14,9 @@ import {
   splitClipAtSourceTime,
   audioFadeGain,
   clampTransform,
+  videoFadeAlpha,
+  clampTransitionType,
+  clampHue,
 } from "../js/logic.js";
 
 const results = [];
@@ -118,6 +121,16 @@ check("audio fades ramp at the clip edges and transforms stay in range", () => {
   assert.equal(transform.scale, 3);
   assert.equal(transform.x, 0.5);
   assert.ok(transform.cropL + transform.cropR <= 0.9 + 1e-9);
+});
+
+check("video fades and transition types stay within valid ranges", () => {
+  const clip = { trimStart: 0, trimEnd: 4, speed: 1, videoFadeIn: 1, videoFadeOut: 1 };
+  assert.equal(videoFadeAlpha(clip, 0), 0);
+  assert.ok(Math.abs(videoFadeAlpha(clip, 0.5) - 0.5) < 1e-9);
+  assert.equal(videoFadeAlpha(clip, 2), 1);
+  assert.equal(clampTransitionType("wipe"), "wipe");
+  assert.equal(clampTransitionType("spin"), "dissolve");
+  assert.equal(clampHue(240), 180);
 });
 
 check("Spanish and English dictionaries share the same keys", () => {
