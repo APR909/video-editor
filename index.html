@@ -19,18 +19,23 @@
 </script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,300..900&family=Work+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body class="nle">
 
 <header class="topbar">
-  <a class="brand" href="https://apr909.github.io/Portfolio/#projects">
-    <span class="brand-mark">AP</span>
-    <span class="brand-name"><span data-i18n="brand.editor">Editor</span> <em data-i18n="brand.ofVideo">de Vídeo</em></span>
-  </a>
+  <div class="panel-toggles" role="group" data-i18n-aria="layout.panels" aria-label="Paneles">
+    <button type="button" class="toggle-btn" data-toggle="media" aria-pressed="true" aria-controls="import-panel" data-i18n="layout.mediaPool">Medios</button>
+    <button type="button" class="toggle-btn" data-toggle="effects" aria-pressed="true" aria-controls="effects-panel" data-i18n="layout.effects">Efectos</button>
+    <button type="button" class="toggle-btn" data-toggle="inspector" aria-pressed="true" aria-controls="inspector-dock" data-i18n="layout.inspector">Inspector</button>
+  </div>
+  <p class="project-name" data-i18n="layout.project">Editor de Vídeo</p>
   <div class="topbar-end">
-    <span class="build-tag mono" data-i18n="brand.build">// proyecto personal · WebCodecs + Mediabunny</span>
+    <a class="brand" href="https://apr909.github.io/Portfolio/#projects">
+      <span class="brand-mark">AP</span>
+      <span class="brand-name"><span data-i18n="brand.editor">Editor</span> <em data-i18n="brand.ofVideo">de Vídeo</em></span>
+    </a>
     <div class="langs" role="group" data-i18n-aria="lang.aria" aria-label="Idioma">
       <button type="button" data-lang-btn="es" aria-pressed="true">ES</button>
       <button type="button" data-lang-btn="en" aria-pressed="false">EN</button>
@@ -38,132 +43,222 @@
   </div>
 </header>
 
-<main class="stage">
+<main class="workspace">
+  <div class="upper-row">
 
-  <!-- IMPORT -->
-  <section class="panel" id="import-panel">
-    <p class="eyebrow mono" data-i18n="import.eyebrow">// clips</p>
-    <h2 data-i18n="import.title">Importar vídeo</h2>
-    <p class="panel-note" data-i18n="import.note">Todo ocurre en tu navegador — nada se sube a ningún servidor. Añade uno o varios clips; se colocan en la línea de tiempo en el orden en que los subas.</p>
+    <!-- MEDIA POOL -->
+    <section class="panel dock" id="import-panel">
+      <div class="dock-head">
+        <span class="dock-title" data-i18n="layout.mediaPool">Medios</span>
+      </div>
+      <p class="eyebrow mono" data-i18n="import.eyebrow">// clips</p>
+      <h2 data-i18n="import.title">Importar vídeo</h2>
+      <p class="panel-note" data-i18n="import.note">Todo ocurre en tu navegador — nada se sube a ningún servidor. Añade uno o varios clips; se colocan en la línea de tiempo en el orden en que los subas.</p>
 
-    <div id="dropzone" class="dropzone" tabindex="0" role="button" data-i18n-aria="import.dropAria" aria-label="Importar vídeos: arrastra archivos aquí o pulsa Enter para elegirlos">
-      <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5l5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
-      <p><strong data-i18n="import.dropTitle">Arrastra uno o varios vídeos aquí</strong><br><span data-i18n="import.dropHint">o haz clic para elegirlos</span></p>
-      <input id="file-input" type="file" accept="video/*" multiple hidden>
+      <div id="dropzone" class="dropzone" tabindex="0" role="button" data-i18n-aria="import.dropAria" aria-label="Importar vídeos: arrastra archivos aquí o pulsa Enter para elegirlos">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M12 16V4m0 0L7 9m5-5l5 5"/><path d="M4 16v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+        <p><strong data-i18n="import.dropTitle">Arrastra uno o varios vídeos aquí</strong><br><span data-i18n="import.dropHint">o haz clic para elegirlos</span></p>
+        <input id="file-input" type="file" accept="video/*" multiple hidden>
+      </div>
+      <p id="file-error" class="field-error hidden" data-i18n="import.fileError">Ese archivo no parece ser un vídeo compatible. Prueba con un MP4 o WebM.</p>
+      <p id="loading-note" class="loading-note hidden mono" data-i18n="import.loading">Leyendo el vídeo…</p>
+      <div id="media-grid" class="media-grid" data-i18n-aria="layout.mediaPool" aria-label="Medios"></div>
+    </section>
+
+    <!-- VIEWERS -->
+    <div class="viewers">
+      <section class="viewer source-viewer" aria-labelledby="source-label">
+        <div class="viewer-head">
+          <span class="viewer-label" id="source-label" data-i18n="layout.source">Fuente</span>
+          <span class="viewer-tc mono" id="source-name"></span>
+        </div>
+        <div class="viewer-stage source-stage">
+          <img id="source-thumb" alt="" hidden>
+          <p class="viewer-empty" data-i18n="layout.noClip">Sin clip</p>
+        </div>
+        <div class="viewer-foot mono" id="source-tc">00:00:00:00</div>
+      </section>
+
+      <section class="panel viewer program-viewer" id="preview-panel">
+        <div class="viewer-head">
+          <span class="viewer-label" data-i18n="layout.timelineViewer">Línea de tiempo</span>
+          <span class="viewer-tc mono" id="program-tc">00:00:00:00</span>
+        </div>
+        <p class="eyebrow mono" data-i18n="preview.eyebrow">// vista previa</p>
+        <h2 data-i18n="preview.title">Vista previa</h2>
+        <div class="preview-wrap viewer-stage">
+          <canvas id="preview-canvas" width="960" height="540"></canvas>
+          <video id="source-video" class="source-video" playsinline preload="auto"></video>
+          <video id="source-video-b" class="source-video" muted playsinline preload="auto"></video>
+        </div>
+        <div class="transport">
+          <button id="btn-prev-clip" class="btn-transport" type="button" data-i18n-aria="layout.prevClip" aria-label="Clip anterior" title="Clip anterior">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
+          </button>
+          <button id="btn-prev-frame" class="btn-transport" type="button" data-i18n-aria="layout.prevFrame" aria-label="Fotograma anterior">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M15 5v14L6 12z"/><path d="M17 5h2v14h-2z"/></svg>
+          </button>
+          <button id="btn-play" class="btn-icon" data-i18n-aria="preview.play" aria-label="Reproducir">
+            <svg id="icon-play" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+            <svg id="icon-pause" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" class="hidden" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
+          </button>
+          <button id="btn-next-frame" class="btn-transport" type="button" data-i18n-aria="layout.nextFrame" aria-label="Fotograma siguiente">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M9 5v14l9-7z"/><path d="M5 5h2v14H5z"/></svg>
+          </button>
+          <button id="btn-next-clip" class="btn-transport" type="button" data-i18n-aria="layout.nextClip" aria-label="Clip siguiente">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
+          </button>
+          <button id="btn-loop" class="btn-transport" type="button" aria-pressed="false" data-i18n-aria="layout.loop" aria-label="Repetir">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></svg>
+          </button>
+          <span id="time-current" class="mono time">0:00</span>
+          <input id="seek" type="range" min="0" max="100" value="0" step="0.05" data-i18n-aria="preview.seek" aria-label="Posición de reproducción">
+          <span id="time-duration" class="mono time">0:00</span>
+        </div>
+      </section>
     </div>
-    <p id="file-error" class="field-error hidden" data-i18n="import.fileError">Ese archivo no parece ser un vídeo compatible. Prueba con un MP4 o WebM.</p>
-    <p id="loading-note" class="loading-note hidden mono" data-i18n="import.loading">Leyendo el vídeo…</p>
-  </section>
 
-  <!-- TIMELINE -->
-  <section class="panel hidden" id="timeline-panel">
-    <p class="eyebrow mono" data-i18n="timeline.eyebrow">// línea de tiempo</p>
-    <h2 data-i18n="timeline.title">Clips</h2>
-    <p class="panel-note" data-i18n="timeline.note">Recorta cada clip, córtalo en el cabezal, reordénalo o quítalo. Atajos: espacio reproduce, B corta, Supr borra, Ctrl/Cmd+Z deshace.</p>
-    <div class="timeline-toolbar">
-      <button id="btn-undo" class="btn-secondary" type="button" data-i18n="timeline.undo" disabled>Deshacer</button>
-      <button id="btn-redo" class="btn-secondary" type="button" data-i18n="timeline.redo" disabled>Rehacer</button>
-      <button id="btn-split" class="btn-secondary" type="button" data-i18n="timeline.split">Cortar</button>
-      <button id="btn-delete-clip" class="btn-secondary" type="button" data-i18n="timeline.delete">Borrar</button>
-    </div>
-    <div id="clip-list" class="clip-list"></div>
-    <div id="clip-inspector" class="clip-inspector hidden"></div>
-    <p class="total-duration mono"><span data-i18n="timeline.total">Duración total:</span> <span id="total-duration">0:00</span></p>
-  </section>
+    <!-- INSPECTOR -->
+    <aside class="panel dock inspector-dock" id="inspector-dock">
+      <div class="dock-head">
+        <span class="dock-title" data-i18n="layout.inspector">Inspector</span>
+      </div>
+      <div id="clip-inspector" class="clip-inspector hidden"></div>
 
-  <!-- PREVIEW -->
-  <section class="panel hidden" id="preview-panel">
-    <p class="eyebrow mono" data-i18n="preview.eyebrow">// vista previa</p>
-    <h2 data-i18n="preview.title">Vista previa</h2>
-    <div class="preview-wrap">
-      <canvas id="preview-canvas" width="960" height="540"></canvas>
-      <video id="source-video" class="source-video" playsinline preload="auto"></video>
-      <video id="source-video-b" class="source-video" muted playsinline preload="auto"></video>
-    </div>
-    <div class="transport">
-      <button id="btn-play" class="btn-icon" data-i18n-aria="preview.play" aria-label="Reproducir">
-        <svg id="icon-play" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
-        <svg id="icon-pause" viewBox="0 0 24 24" width="20" height="20" fill="currentColor" class="hidden" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
-      </button>
-      <span id="time-current" class="mono time">0:00</span>
-      <input id="seek" type="range" min="0" max="100" value="0" step="0.05" data-i18n-aria="preview.seek" aria-label="Posición de reproducción">
-      <span id="time-duration" class="mono time">0:00</span>
-    </div>
-  </section>
+      <section class="inspector-block hidden" id="fx-panel">
+        <p class="eyebrow mono" data-i18n="fx.eyebrow">// texto y filtros</p>
+        <h2 data-i18n="fx.title">Texto y filtros</h2>
 
-  <!-- TEXT & FILTERS -->
-  <section class="panel hidden" id="fx-panel">
-    <p class="eyebrow mono" data-i18n="fx.eyebrow">// texto y filtros</p>
-    <h2 data-i18n="fx.title">Texto y filtros</h2>
+        <h3 class="fx-subtitle" data-i18n="fx.overlays">Rótulos de texto</h3>
+        <div id="overlay-list" class="overlay-list"></div>
+        <button id="btn-add-overlay" class="btn-text" type="button" data-i18n="fx.addOverlay">+ Añadir rótulo</button>
 
-    <h3 class="fx-subtitle" data-i18n="fx.overlays">Rótulos de texto</h3>
-    <div id="overlay-list" class="overlay-list"></div>
-    <button id="btn-add-overlay" class="btn-text" type="button" data-i18n="fx.addOverlay">+ Añadir rótulo</button>
+        <h3 class="fx-subtitle" data-i18n="fx.filter">Filtro de color</h3>
+        <div class="editor-row">
+          <label class="editor-control">
+            <span data-i18n="fx.preset">Preajuste</span>
+            <select id="filter-preset">
+              <option value="none" data-i18n="fx.presetNone">Ninguno</option>
+              <option value="warm" data-i18n="fx.presetWarm">Cálido</option>
+              <option value="cool" data-i18n="fx.presetCool">Frío</option>
+              <option value="bw" data-i18n="fx.presetBw">Blanco y negro</option>
+              <option value="custom" data-i18n="fx.presetCustom">Personalizado</option>
+            </select>
+          </label>
+          <label class="editor-control">
+            <span data-i18n="fx.brightness">Brillo</span>
+            <input id="filter-brightness" type="range" min="50" max="150" value="100" step="1">
+          </label>
+          <label class="editor-control">
+            <span data-i18n="fx.contrast">Contraste</span>
+            <input id="filter-contrast" type="range" min="50" max="150" value="100" step="1">
+          </label>
+          <label class="editor-control">
+            <span data-i18n="fx.saturate">Saturación</span>
+            <input id="filter-saturate" type="range" min="0" max="200" value="100" step="1">
+          </label>
+          <label class="editor-control">
+            <span data-i18n="fx.hue">Tono</span>
+            <input id="filter-hue" type="range" min="-180" max="180" value="0" step="1">
+          </label>
+          <label class="editor-control">
+            <span data-i18n="fx.temperature">Temperatura</span>
+            <input id="filter-temperature" type="range" min="-50" max="50" value="0" step="1">
+          </label>
+          <label class="editor-control">
+            <span data-i18n="fx.tint">Matiz</span>
+            <input id="filter-tint" type="range" min="-50" max="50" value="0" step="1">
+          </label>
+          <label class="editor-control">
+            <span data-i18n="fx.vignette">Viñeta</span>
+            <input id="filter-vignette" type="range" min="0" max="80" value="0" step="1">
+          </label>
+        </div>
+      </section>
 
-    <h3 class="fx-subtitle" data-i18n="fx.filter">Filtro de color</h3>
-    <div class="editor-row">
-      <label class="editor-control">
-        <span data-i18n="fx.preset">Preajuste</span>
-        <select id="filter-preset">
-          <option value="none" data-i18n="fx.presetNone">Ninguno</option>
-          <option value="warm" data-i18n="fx.presetWarm">Cálido</option>
-          <option value="cool" data-i18n="fx.presetCool">Frío</option>
-          <option value="bw" data-i18n="fx.presetBw">Blanco y negro</option>
-          <option value="custom" data-i18n="fx.presetCustom">Personalizado</option>
-        </select>
-      </label>
-      <label class="editor-control">
-        <span data-i18n="fx.brightness">Brillo</span>
-        <input id="filter-brightness" type="range" min="50" max="150" value="100" step="1">
-      </label>
-      <label class="editor-control">
-        <span data-i18n="fx.contrast">Contraste</span>
-        <input id="filter-contrast" type="range" min="50" max="150" value="100" step="1">
-      </label>
-      <label class="editor-control">
-        <span data-i18n="fx.saturate">Saturación</span>
-        <input id="filter-saturate" type="range" min="0" max="200" value="100" step="1">
-      </label>
-      <label class="editor-control">
-        <span data-i18n="fx.hue">Tono</span>
-        <input id="filter-hue" type="range" min="-180" max="180" value="0" step="1">
-      </label>
-      <label class="editor-control">
-        <span data-i18n="fx.temperature">Temperatura</span>
-        <input id="filter-temperature" type="range" min="-50" max="50" value="0" step="1">
-      </label>
-      <label class="editor-control">
-        <span data-i18n="fx.tint">Matiz</span>
-        <input id="filter-tint" type="range" min="-50" max="50" value="0" step="1">
-      </label>
-      <label class="editor-control">
-        <span data-i18n="fx.vignette">Viñeta</span>
-        <input id="filter-vignette" type="range" min="0" max="80" value="0" step="1">
-      </label>
-    </div>
-  </section>
+      <section class="inspector-block hidden" id="export-panel">
+        <p class="eyebrow mono" data-i18n="export.eyebrow">// exportar</p>
+        <h2 data-i18n="export.title">Exportar</h2>
+        <p class="panel-note" data-i18n="export.note">Renderiza la línea de tiempo completa (recortes, texto y filtros incluidos) y descarga un MP4 nuevo. El archivo original nunca se modifica. Los vídeos largos pueden tardar un rato.</p>
+        <div class="export-row">
+          <button id="btn-export" class="btn-primary" type="button" data-i18n="export.button">Exportar vídeo (.mp4)</button>
+          <button id="btn-cancel-export" class="btn-secondary hidden" type="button" data-i18n="export.cancel">Cancelar</button>
+          <span id="export-status" class="mono export-status" role="status" aria-live="polite"></span>
+        </div>
+        <div id="export-progress-wrap" class="export-progress-wrap hidden">
+          <div id="export-progress-bar" class="export-progress-bar"></div>
+        </div>
+      </section>
+    </aside>
+  </div>
 
-  <!-- EXPORT -->
-  <section class="panel hidden" id="export-panel">
-    <p class="eyebrow mono" data-i18n="export.eyebrow">// exportar</p>
-    <h2 data-i18n="export.title">Exportar</h2>
-    <p class="panel-note" data-i18n="export.note">Renderiza la línea de tiempo completa (recortes, texto y filtros incluidos) y descarga un MP4 nuevo. El archivo original nunca se modifica. Los vídeos largos pueden tardar un rato.</p>
-    <div class="export-row">
-      <button id="btn-export" class="btn-primary" type="button" data-i18n="export.button">Exportar vídeo (.mp4)</button>
-      <button id="btn-cancel-export" class="btn-secondary hidden" type="button" data-i18n="export.cancel">Cancelar</button>
-      <span id="export-status" class="mono export-status" role="status" aria-live="polite"></span>
-    </div>
-    <div id="export-progress-wrap" class="export-progress-wrap hidden">
-      <div id="export-progress-bar" class="export-progress-bar"></div>
-    </div>
-  </section>
+  <div class="lower-row">
+    <!-- EFFECTS LIBRARY -->
+    <section class="panel dock effects-dock" id="effects-panel">
+      <div class="dock-head">
+        <span class="dock-title" data-i18n="layout.effects">Efectos</span>
+      </div>
+      <p class="fx-group" data-i18n="layout.transitions">Transiciones</p>
+      <div class="fx-lib">
+        <button type="button" class="fx-item" data-effect="dissolve" data-i18n="timeline.dissolve">Fundido cruzado</button>
+        <button type="button" class="fx-item" data-effect="fadeblack" data-i18n="timeline.fadeblack">Fundido a negro</button>
+        <button type="button" class="fx-item" data-effect="wipe" data-i18n="timeline.wipe">Barrido</button>
+      </div>
+      <p class="fx-group" data-i18n="fx.filter">Filtro de color</p>
+      <div class="fx-lib">
+        <button type="button" class="fx-item" data-effect="warm" data-i18n="fx.presetWarm">Cálido</button>
+        <button type="button" class="fx-item" data-effect="cool" data-i18n="fx.presetCool">Frío</button>
+        <button type="button" class="fx-item" data-effect="bw" data-i18n="fx.presetBw">Blanco y negro</button>
+        <button type="button" class="fx-item" data-effect="none" data-i18n="fx.presetNone">Ninguno</button>
+      </div>
+      <p class="fx-group" data-i18n="fx.overlays">Rótulos de texto</p>
+      <div class="fx-lib">
+        <button type="button" class="fx-item" data-effect="title" data-i18n="fx.addOverlay">+ Añadir rótulo</button>
+      </div>
+    </section>
 
+    <!-- TIMELINE -->
+    <section class="panel timeline-dock hidden" id="timeline-panel">
+      <div class="timeline-toolbar">
+        <button id="btn-undo" class="btn-secondary" type="button" data-i18n="timeline.undo" disabled>Deshacer</button>
+        <button id="btn-redo" class="btn-secondary" type="button" data-i18n="timeline.redo" disabled>Rehacer</button>
+        <button id="btn-split" class="btn-secondary" type="button" data-i18n="timeline.split">Cortar</button>
+        <button id="btn-delete-clip" class="btn-secondary" type="button" data-i18n="timeline.delete">Borrar</button>
+        <span id="timeline-tc" class="mono tc-readout">00:00:00:00</span>
+        <span class="total-duration mono"><span data-i18n="timeline.total">Duración total:</span> <span id="total-duration">0:00</span></span>
+      </div>
+      <p class="eyebrow mono" data-i18n="timeline.eyebrow">// línea de tiempo</p>
+      <h2 data-i18n="timeline.title">Clips</h2>
+      <p class="panel-note" data-i18n="timeline.note">Recorta cada clip, córtalo en el cabezal, reordénalo o quítalo. Atajos: espacio reproduce, B corta, Supr borra, Ctrl/Cmd+Z deshace.</p>
+      <div class="ruler" id="timeline-ruler" aria-hidden="true"></div>
+      <div class="tracks">
+        <div class="track-heads" aria-hidden="true">
+          <div class="track-head track-head-v2">V2</div>
+          <div class="track-head track-head-v1">V1</div>
+          <div class="track-head track-head-a1">A1</div>
+        </div>
+        <div class="track-body" id="track-body">
+          <div class="track-lane lane-v2" aria-hidden="true"></div>
+          <div id="clip-list" class="clip-list"></div>
+          <div class="playhead" id="timeline-playhead" aria-hidden="true"></div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="meter-strip" id="audio-meter" aria-hidden="true">
+      <div class="meter-col"><div class="meter-fill" id="meter-l"></div></div>
+      <div class="meter-col"><div class="meter-fill" id="meter-r"></div></div>
+      <span class="meter-label mono">A1</span>
+    </aside>
+  </div>
 </main>
 
-<footer class="site-footer mono">
-  <a href="https://apr909.github.io/Portfolio/#projects" data-i18n="footer.back">← volver al portfolio</a>
-</footer>
+<nav class="pagebar" aria-label="Edit">
+  <span class="page-tab is-active" data-i18n="layout.edit">Edición</span>
+  <a class="page-link mono" href="https://apr909.github.io/Portfolio/#projects" data-i18n="footer.back">← volver al portfolio</a>
+</nav>
 
 <script src="js/main.js" type="module"></script>
+<script src="js/layout.js" type="module"></script>
 </body>
 </html>
