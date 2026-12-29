@@ -235,8 +235,11 @@ test.describe("editor polish", () => {
 
   test("escapes clip names and overlay text instead of injecting HTML", async ({ page }) => {
     const errors = attachErrorGuards(page);
-    const xssClip = path.join(fixturesDir, "clip<img src=x onerror=alert(1)>.mp4");
-    fs.copyFileSync(sampleA, xssClip);
+    const xssClip = {
+      name: "clip<img src=x onerror=alert(1)>.mp4",
+      mimeType: "video/mp4",
+      buffer: fs.readFileSync(sampleA),
+    };
     page.on("dialog", async (dialog) => {
       errors.push("dialog:" + dialog.message());
       await dialog.dismiss();

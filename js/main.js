@@ -52,6 +52,9 @@ const fxPanel = document.getElementById("fx-panel");
 const exportPanel = document.getElementById("export-panel");
 
 const clipListEl = document.getElementById("clip-list");
+const audioLaneEl = document.getElementById("audio-lane");
+const clipControlsEl = document.createElement("div");
+clipControlsEl.className = "clip-controls";
 const clipInspectorEl = document.getElementById("clip-inspector");
 const totalDurationEl = document.getElementById("total-duration");
 const btnUndo = document.getElementById("btn-undo");
@@ -540,7 +543,8 @@ function afterTimelineMutation({ reset = true } = {}) {
   renderInspector();
   updateHistoryButtons();
   if (!clips.length) {
-    [timelinePanel, previewPanel, fxPanel, exportPanel].forEach((p) => p.classList.add("hidden"));
+    [previewPanel, fxPanel, exportPanel].forEach((p) => p.classList.add("hidden"));
+    renderTimeline();
     clipInspectorEl?.classList.add("hidden");
     return;
   }
@@ -550,6 +554,8 @@ function afterTimelineMutation({ reset = true } = {}) {
 
 function renderTimeline() {
   clipListEl.replaceChildren();
+  audioLaneEl?.replaceChildren();
+  clipControlsEl.replaceChildren();
   clips.forEach((clip, i) => {
     const row = document.createElement("div");
     row.className = "clip-row" + (clip.id === selectedClipId ? " is-selected" : "");
@@ -647,7 +653,7 @@ function renderTimeline() {
     wave.setAttribute("aria-label", t("timeline.waveform"));
     drawClipWaveform(wave, clip);
 
-    info.append(name, trim, audio, wave);
+    info.append(name);
 
     if (i < clips.length - 1) {
       const trans = document.createElement("div");
@@ -675,7 +681,7 @@ function renderTimeline() {
         typeEl.appendChild(option);
       });
       trans.append(transEl, transValue, typeEl);
-      info.appendChild(trans);
+      if (clip.id === selectedClipId) clipControlsEl.appendChild(trans);
       typeEl.addEventListener("change", () => {
         pushHistory();
         clip.transitionType = clampTransitionType(typeEl.value);
@@ -715,8 +721,21 @@ function renderTimeline() {
     remove.setAttribute("aria-label", remove.title);
     remove.appendChild(svgIcon(["M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0-1 14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2L4 6"], 15));
     actions.append(up, down, remove);
+    if (clip.id === selectedClipId) clipControlsEl.append(trim, audio, actions);
 
-    row.append(thumb, info, actions);
+    row.dataset.length = String(clipLength(clip));
+    row.append(thumb, info);
+
+    const waveClip = document.createElement("div");
+    waveClip.className = "audio-clip" + (clip.id === selectedClipId ? " is-selected" : "");
+    waveClip.dataset.length = String(clipLength(clip));
+    waveClip.appendChild(wave);
+    waveClip.addEventListener("click", () => {
+      selectedClipId = clip.id;
+      renderTimeline();
+      renderInspector();
+    });
+    audioLaneEl?.appendChild(waveClip);
 
     trimStart.addEventListener("change", (e) => {
       pushHistory();
@@ -762,6 +781,9 @@ function renderTimeline() {
 
     clipListEl.appendChild(row);
   });
+  if (clipControlsEl.childNodes.length && clipInspectorEl && !clipInspectorEl.contains(clipControlsEl)) {
+    clipInspectorEl.appendChild(clipControlsEl);
+  }
   updateTotalDuration();
 }
 
@@ -814,6 +836,15 @@ function renderInspector() {
       else if (key === "fadeIn" || key === "fadeOut" || key === "videoFadeIn" || key === "videoFadeOut") clip[key] = Math.max(0, next);
       else clip.transform = clampTransform({ ...clip.transform, [key]: next });
       updateTotalDuration();
+      if (key === "speed") {
+        const rowEls = [...clipListEl.querySelectorAll(".clip-row")];
+        const waveEls = [...(audioLaneEl?.querySelectorAll(".audio-clip") || [])];
+        clips.forEach((item, index) => {
+          if (rowEls[index]) rowEls[index].dataset.length = String(clipLength(item));
+          if (waveEls[index]) waveEls[index].dataset.length = String(clipLength(item));
+        });
+        document.dispatchEvent(new Event("timeline-layout"));
+      }
       applyActiveClipVolume();
       if (isPlaying && key === "speed") sourceVideo.playbackRate = clipSpeed(clips[activeClipIndex] || clip);
       refreshPreviewIfPaused();
@@ -821,6 +852,11 @@ function renderInspector() {
     wrap.append(caption, input);
     clipInspectorEl.appendChild(wrap);
   });
+  if (clipControlsEl.childNodes.length) {
+    const speedField = clipInspectorEl.querySelector("label");
+    if (speedField) speedField.after(clipControlsEl);
+    else clipInspectorEl.appendChild(clipControlsEl);
+  }
 }
 
 function currentPlayheadTime() {
@@ -1292,6 +1328,8 @@ async function advanceToNextClip() {
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
     btnPlay.setAttribute("aria-label", t("preview.play"));
+    seekEl.value = 0;
+    timeCurrentEl.textContent = "0:00";
     try {
       await seekToGlobalTime(0);
       drawCurrentFrame();
