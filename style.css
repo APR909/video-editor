@@ -421,6 +421,8 @@ a { color: inherit; }
   font-family: var(--font-body);
   font-size: 0.78rem;
 }
+.ov-size { width: 88px; accent-color: var(--burgundy-deep); }
+.clip-row.drag-over { border-color: var(--brass); }
 .overlay-row input[type="color"] {
   width: 32px; height: 32px;
   border: none;

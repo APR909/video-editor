@@ -13,7 +13,8 @@ Interfaz en español e inglés (`ES` / `EN` en la cabecera, o `?lang=en` / `?lan
 - Muestra la forma de onda de cada clip y marca el tramo recortado.
 - Deshacer y rehacer, velocidad, escala, posición, recorte de encuadre y fundidos de audio.
 - Fundidos cruzados entre clips consecutivos.
-- Rótulos de texto con inicio, fin, posición y color.
+- Rótulos de texto con inicio, fin, posición, tamaño y color.
+- Reordenar clips arrastrándolos en la línea de tiempo.
 - Filtros de brillo, contraste, saturación, tono, temperatura, matiz y viñeta, con preajustes.
 - Fundidos de imagen y transiciones de fundido cruzado, fundido a negro o barrido.
 - Vista previa en canvas y exportación local del resultado.

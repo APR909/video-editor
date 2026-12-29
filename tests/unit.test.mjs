@@ -18,6 +18,7 @@ import {
   clampTransitionType,
   clampHue,
   peaksFromSamples,
+  clampOverlaySize,
 } from "../js/logic.js";
 
 const results = [];
@@ -141,6 +142,13 @@ check("waveform peaks keep the loudest sample in each bucket", () => {
   assert.ok(Math.abs(peaks[1] - 0.8) < 1e-9);
   assert.ok(Math.abs(peaks[2] - 0.4) < 1e-9);
   assert.deepEqual(peaksFromSamples([], 4), [0, 0, 0, 0]);
+});
+
+check("overlay size stays between half and two and a half times", () => {
+  assert.equal(clampOverlaySize(1), 1);
+  assert.equal(clampOverlaySize(0.1), 0.5);
+  assert.equal(clampOverlaySize(9), 2.5);
+  assert.equal(clampOverlaySize("nope"), 1);
 });
 
 check("Spanish and English dictionaries share the same keys", () => {
