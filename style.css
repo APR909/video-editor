@@ -998,3 +998,107 @@ body.nle .clip-actions button { width: 22px; height: 22px; border-radius: 2px; }
 #preview-panel > h2 { display: none; }
 .source-stage img { width: 100%; height: 100%; object-fit: contain; }
 .track-heads { position: relative; z-index: 2; background: #222; }
+
+/* ---------- slim timeline clips, inspector clip controls, A1 waveforms ---------- */
+body.nle .clip-list {
+  flex: none;
+  height: 56px;
+  min-height: 56px;
+  align-items: stretch;
+}
+body.nle .clip-row {
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0;
+  padding: 0;
+  min-width: 0;
+  position: relative;
+  background: #2d4356;
+}
+body.nle .clip-thumb {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.55;
+}
+body.nle .clip-info {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  padding: 3px 5px;
+}
+body.nle .clip-name {
+  font-size: 10px;
+  margin: 0;
+  text-shadow: 0 1px 2px #000;
+}
+.track-head-v1 { flex: none; height: 56px; min-height: 56px; }
+.audio-lane {
+  display: flex;
+  gap: 1px;
+  height: 36px;
+  flex: none;
+  background: #17241d;
+  border-top: 1px solid #111;
+}
+.audio-clip {
+  min-width: 0;
+  overflow: hidden;
+  background: #1d3a2c;
+  border: 1px solid #163024;
+  cursor: pointer;
+}
+.audio-clip.is-selected { border-color: #f0f0f0; }
+body.nle .audio-clip .clip-wave {
+  display: block;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  background: transparent;
+}
+.lane-v2 { position: relative; }
+.title-block {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: #6b4f2a;
+  color: #f4e6c8;
+  font-size: 10px;
+  line-height: 16px;
+}
+.ruler { cursor: pointer; touch-action: none; }
+.playhead { width: 7px; margin-left: -3px; background: transparent; cursor: ew-resize; }
+.playhead::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--nle-playhead);
+}
+.clip-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #333;
+}
+.clip-controls .clip-trim,
+.clip-controls .clip-audio,
+.clip-controls .clip-transition {
+  flex-wrap: wrap;
+  margin-top: 0;
+}
+.clip-controls .clip-actions { align-self: flex-start; }
+.clip-controls .clip-trim input[type="number"] { width: 58px; }
+@media (max-width: 980px) {
+  body.nle .clip-row { min-width: 0; }
+}

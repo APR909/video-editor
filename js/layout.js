@@ -14,6 +14,7 @@ const playhead = document.getElementById("timeline-playhead");
 const ruler = document.getElementById("timeline-ruler");
 const seek = document.getElementById("seek");
 const trackBody = document.getElementById("track-body");
+const audioLane = document.getElementById("audio-lane");
 const loopBtn = document.getElementById("btn-loop");
 const meterL = document.getElementById("meter-l");
 const meterR = document.getElementById("meter-r");
@@ -37,6 +38,8 @@ function rows() {
 }
 
 function clipSpan(row) {
+  const length = parseFloat(row.dataset.length || "");
+  if (Number.isFinite(length) && length > 0) return Math.max(0.05, length);
   const start = parseFloat(row.querySelector(".trim-start")?.value || "0") || 0;
   const end = parseFloat(row.querySelector(".trim-end")?.value || "0") || 0;
   return Math.max(0.1, end - start);
@@ -48,7 +51,11 @@ function syncMediaPool() {
   mediaGrid.replaceChildren();
   let selectedImg = null;
   let selectedName = "";
+  const seenMedia = new Set();
   items.forEach((row) => {
+    const mediaKey = (row.querySelector(".clip-name")?.textContent || "") + "|" + (row.querySelector("img.clip-thumb")?.src || "");
+    if (seenMedia.has(mediaKey)) return;
+    seenMedia.add(mediaKey);
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "media-item" + (row.classList.contains("is-selected") ? " is-selected" : "");
@@ -92,11 +99,35 @@ function layoutClipWidths() {
   const items = rows();
   const lengths = items.map(clipSpan);
   const total = lengths.reduce((sum, n) => sum + n, 0) || 1;
+  const basis = (i) => "0 0 " + (lengths[i] / total) * 100 + "%";
   items.forEach((row, i) => {
-    const pct = (lengths[i] / total) * 100;
-    row.style.flex = "0 0 " + Math.max(pct, 12) + "%";
+    row.style.flex = basis(i);
+  });
+  const waves = audioLane ? [...audioLane.querySelectorAll(".audio-clip")] : [];
+  waves.forEach((wave, i) => {
+    if (i < lengths.length) wave.style.flex = basis(i);
   });
   drawRuler();
+  drawTitles();
+}
+
+function drawTitles() {
+  const lane = document.getElementById("title-lane");
+  if (!lane) return;
+  lane.replaceChildren();
+  const dur = parseFloat(seek?.max || "0") || 0;
+  if (dur <= 0) return;
+  document.querySelectorAll("#overlay-list .overlay-row").forEach((row) => {
+    const start = Math.max(0, parseFloat(row.querySelector(".ov-start")?.value || "0") || 0);
+    const end = Math.max(start, parseFloat(row.querySelector(".ov-end")?.value || "0") || 0);
+    if (start >= dur) return;
+    const block = document.createElement("div");
+    block.className = "title-block";
+    block.style.left = (start / dur) * 100 + "%";
+    block.style.width = Math.max(0.6, ((Math.min(end, dur) - start) / dur) * 100) + "%";
+    block.textContent = row.querySelector(".ov-text")?.value || "";
+    lane.appendChild(block);
+  });
 }
 
 function drawRuler() {
@@ -210,6 +241,45 @@ setInterval(() => {
   wasPlaying = playing;
 }, 200);
 
+function bindScrub(el, area) {
+  if (!el) return;
+  const timeAt = (clientX) => {
+    const rect = (area || el).getBoundingClientRect();
+    const dur = parseFloat(seek?.max || "0") || 0;
+    if (rect.width <= 0 || dur <= 0) return null;
+    return ((clientX - rect.left) / rect.width) * dur;
+  };
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    const time = timeAt(e.clientX);
+    if (time == null) return;
+    el.setPointerCapture?.(e.pointerId);
+    seekTo(time);
+    const move = (ev) => {
+      const next = timeAt(ev.clientX);
+      if (next != null) seekTo(next);
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move);
+      el.removeEventListener("pointerup", up);
+      el.removeEventListener("pointercancel", up);
+    };
+    el.addEventListener("pointermove", move);
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+  });
+}
+bindScrub(ruler);
+bindScrub(playhead, trackBody);
+if (playhead) playhead.style.pointerEvents = "auto";
+
+const overlayList = document.getElementById("overlay-list");
+if (overlayList) {
+  new MutationObserver(drawTitles).observe(overlayList, { childList: true, subtree: true, attributes: true, characterData: true });
+  overlayList.addEventListener("input", drawTitles);
+  overlayList.addEventListener("change", drawTitles);
+}
+
 function selectedRow() {
   return clipList?.querySelector(".clip-row.is-selected") || clipList?.querySelector(".clip-row");
 }
@@ -254,5 +324,6 @@ if (clipList) {
   });
 }
 seek?.addEventListener("change", drawRuler);
+document.addEventListener("timeline-layout", layoutClipWidths);
 syncMediaPool();
 requestAnimationFrame(updateChrome);

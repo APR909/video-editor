@@ -218,7 +218,7 @@
     </section>
 
     <!-- TIMELINE -->
-    <section class="panel timeline-dock hidden" id="timeline-panel">
+    <section class="panel timeline-dock" id="timeline-panel">
       <div class="timeline-toolbar">
         <button id="btn-undo" class="btn-secondary" type="button" data-i18n="timeline.undo" disabled>Deshacer</button>
         <button id="btn-redo" class="btn-secondary" type="button" data-i18n="timeline.redo" disabled>Rehacer</button>
@@ -230,7 +230,7 @@
       <p class="eyebrow mono" data-i18n="timeline.eyebrow">// línea de tiempo</p>
       <h2 data-i18n="timeline.title">Clips</h2>
       <p class="panel-note" data-i18n="timeline.note">Recorta cada clip, córtalo en el cabezal, reordénalo o quítalo. Atajos: espacio reproduce, B corta, Supr borra, Ctrl/Cmd+Z deshace.</p>
-      <div class="ruler" id="timeline-ruler" aria-hidden="true"></div>
+      <div class="ruler" id="timeline-ruler"></div>
       <div class="tracks">
         <div class="track-heads" aria-hidden="true">
           <div class="track-head track-head-v2">V2</div>
@@ -238,8 +238,9 @@
           <div class="track-head track-head-a1">A1</div>
         </div>
         <div class="track-body" id="track-body">
-          <div class="track-lane lane-v2" aria-hidden="true"></div>
+          <div class="track-lane lane-v2" id="title-lane"></div>
           <div id="clip-list" class="clip-list"></div>
+          <div id="audio-lane" class="audio-lane"></div>
           <div class="playhead" id="timeline-playhead" aria-hidden="true"></div>
         </div>
       </div>
