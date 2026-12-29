@@ -10,7 +10,7 @@ import {
   clipLength, clipSpeed, clipSourceLength, clampSpeed, defaultTransform,
   clampTransform, audioFadeGain, splitClipAtSourceTime,
   videoFadeAlpha, clampTransitionType, clampHue, clampGradeShift,
-  peaksFromSamples,
+  peaksFromSamples, clampOverlaySize,
 } from "./logic.js";
 import { STORAGE_KEY, translate } from "./i18n.js";
 
@@ -202,7 +202,15 @@ async function waitForMetadata(media) {
 
 async function ensureFrameReady(media) {
   if (media.readyState >= 2) return;
-  await waitForMediaEvent(media, "loadeddata");
+  try {
+    await waitForMediaEvent(media, "loadeddata");
+  } catch (err) {
+    if (media.readyState >= 2) return;
+    throw err;
+  }
+  if (media.readyState < 2) {
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+  }
 }
 
 async function seekMedia(media, time) {
@@ -546,7 +554,30 @@ function renderTimeline() {
     const row = document.createElement("div");
     row.className = "clip-row" + (clip.id === selectedClipId ? " is-selected" : "");
     row.tabIndex = 0;
+    row.draggable = true;
     row.setAttribute("aria-label", t("timeline.select"));
+    row.addEventListener("dragstart", (e) => {
+      if (e.target.closest("input, button, select")) {
+        e.preventDefault();
+        return;
+      }
+      e.dataTransfer.setData("text/plain", String(i));
+      e.dataTransfer.effectAllowed = "move";
+    });
+    row.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "move";
+    });
+    row.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const from = Number(e.dataTransfer.getData("text/plain"));
+      if (!Number.isInteger(from) || from === i || from < 0 || from >= clips.length) return;
+      pushHistory();
+      const [moved] = clips.splice(from, 1);
+      clips.splice(i, 0, moved);
+      selectedClipId = moved.id;
+      afterTimelineMutation();
+    });
     row.addEventListener("click", (e) => {
       if (e.target.closest("button, input, select")) return;
       selectedClipId = clip.id;
@@ -854,6 +885,7 @@ btnAddOverlay.addEventListener("click", () => {
     end: Math.min(3, getTotalDuration() || 3),
     color: "#ffffff",
     position: "bottom",
+    size: 1,
   });
   renderOverlays();
   refreshPreviewIfPaused();
@@ -919,13 +951,24 @@ function renderOverlays() {
     remove.setAttribute("aria-label", remove.title);
     remove.appendChild(svgIcon(["M18 6 6 18M6 6l12 12"]));
 
-    row.append(text, start, arrow, end, position, color, remove);
+    const size = document.createElement("input");
+    size.type = "range";
+    size.className = "ov-size";
+    size.min = "0.5";
+    size.max = "2.5";
+    size.step = "0.1";
+    size.value = String(clampOverlaySize(ov.size));
+    size.title = t("overlay.size");
+    size.setAttribute("aria-label", t("overlay.size"));
+
+    row.append(text, start, arrow, end, position, size, color, remove);
 
     text.addEventListener("input", (e) => { ov.text = e.target.value; refreshPreviewIfPaused(); });
     start.addEventListener("change", (e) => { ov.start = Math.max(0, parseFloat(e.target.value) || 0); refreshPreviewIfPaused(); });
     end.addEventListener("change", (e) => { ov.end = Math.max(ov.start + 0.1, parseFloat(e.target.value) || ov.start + 1); refreshPreviewIfPaused(); });
     position.addEventListener("change", (e) => { ov.position = e.target.value; refreshPreviewIfPaused(); });
     color.addEventListener("input", (e) => { ov.color = e.target.value; refreshPreviewIfPaused(); });
+    size.addEventListener("input", (e) => { ov.size = clampOverlaySize(e.target.value); refreshPreviewIfPaused(); });
     remove.addEventListener("click", () => {
       overlays = overlays.filter((o) => o.id !== ov.id);
       renderOverlays();
@@ -1065,7 +1108,8 @@ function resetPlayhead() {
   updateTotalDuration();
   seekToGlobalTime(0).then(() => drawCurrentFrame()).catch((err) => {
     console.error(err);
-    showFileError("import.mediaError");
+    if (sourceVideo.readyState >= 2) drawCurrentFrame();
+    else showFileError("import.mediaError");
   });
 }
 
@@ -1632,7 +1676,7 @@ function drawOverlaysOnContext(targetCtx, w, h, globalTime) {
   const active = overlays.filter((o) => globalTime >= o.start && globalTime < o.end && o.text.trim());
   if (!active.length) return;
   active.forEach((ov) => {
-    const fontSize = Math.round(h * 0.06);
+    const fontSize = Math.round(h * 0.06 * clampOverlaySize(ov.size));
     targetCtx.font = `700 ${fontSize}px "Work Sans", sans-serif`;
     targetCtx.textAlign = "center";
     const y = ov.position === "top" ? fontSize * 1.6 : ov.position === "center" ? h / 2 : h - fontSize * 1.2;

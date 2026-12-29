@@ -176,6 +176,22 @@ test.describe("editor polish", () => {
     expect(errors, errors.join("\n")).toEqual([]);
   });
 
+  test("paused preview redraws when overlay size changes", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA);
+    await page.click("#btn-add-overlay");
+    const before = await canvasSignature(page);
+    await page.locator(".ov-size").evaluate((el) => {
+      el.value = "2";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await expect.poll(async () => canvasSignature(page)).not.toBe(before);
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
   test("shows a waveform for a clip with audio", async ({ page }) => {
     const errors = attachErrorGuards(page);
     await page.goto("/?lang=es");

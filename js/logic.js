@@ -196,6 +196,12 @@ export function clampGradeShift(value) {
   return Math.max(-50, Math.min(50, n));
 }
 
+export function clampOverlaySize(value) {
+  const size = Number(value);
+  if (!Number.isFinite(size)) return 1;
+  return Math.max(0.5, Math.min(2.5, size));
+}
+
 export function peaksFromSamples(samples, buckets = 160) {
   const data = samples || [];
   const count = Math.max(1, buckets | 0);
