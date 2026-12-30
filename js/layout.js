@@ -12,6 +12,11 @@ const programTc = document.getElementById("program-tc");
 const timelineTc = document.getElementById("timeline-tc");
 const playhead = document.getElementById("timeline-playhead");
 const ruler = document.getElementById("timeline-ruler");
+const rulerInner = document.getElementById("ruler-inner") || ruler;
+const trackCanvas = document.getElementById("track-canvas") || trackBody;
+const timelineEmpty = document.getElementById("timeline-empty");
+const snapBtn = document.getElementById("btn-snap");
+const zoomSlider = document.getElementById("timeline-zoom");
 const seek = document.getElementById("seek");
 const trackBody = document.getElementById("track-body");
 const audioLane = document.getElementById("audio-lane");
@@ -46,7 +51,9 @@ function clipSpan(row) {
 }
 
 function syncMediaPool() {
-  if (!mediaGrid || !clipList) return;
+  if (!clipList) return;
+  timelineEmpty?.classList.toggle("hidden", rows().length > 0);
+  if (!mediaGrid) return;
   const items = rows();
   mediaGrid.replaceChildren();
   let selectedImg = null;
@@ -133,15 +140,16 @@ function drawTitles() {
 function drawRuler() {
   if (!ruler) return;
   const dur = parseFloat(seek?.max || "0") || 0;
-  ruler.replaceChildren();
+  rulerInner.replaceChildren();
   if (dur <= 0) return;
-  const step = dur > 60 ? 10 : dur > 20 ? 5 : dur > 8 ? 2 : 1;
+  const visible = dur / zoom;
+  const step = visible > 60 ? 10 : visible > 20 ? 5 : visible > 8 ? 2 : visible > 3 ? 1 : 0.5;
   for (let t = 0; t <= dur + 0.001; t += step) {
     const tick = document.createElement("span");
     tick.className = "ruler-tick";
     tick.style.left = (t / dur) * 100 + "%";
     tick.textContent = formatTc(t).slice(3);
-    ruler.appendChild(tick);
+    rulerInner.appendChild(tick);
   }
 }
 
@@ -155,6 +163,7 @@ function updateChrome() {
   if (playhead && trackBody) {
     const pct = dur > 0 ? Math.min(100, Math.max(0, (t / dur) * 100)) : 0;
     playhead.style.left = pct + "%";
+    followPlayhead(pct);
   }
   const playing = iconPause && !iconPause.classList.contains("hidden");
   const level = playing ? 35 + Math.abs(Math.sin(t * 6)) * 55 : 4;
@@ -241,13 +250,110 @@ setInterval(() => {
   wasPlaying = playing;
 }, 200);
 
+let zoom = 1;
+let snapOn = true;
+
+function setZoom(next, anchorTime) {
+  const value = Math.max(1, Math.min(8, Math.round(next * 4) / 4));
+  zoom = value;
+  document.documentElement.style.setProperty("--tl-zoom", String(zoom));
+  if (zoomSlider) zoomSlider.value = String(zoom);
+  const dur = parseFloat(seek?.max || "0") || 0;
+  const anchor = anchorTime ?? (parseFloat(seek?.value || "0") || 0);
+  if (trackBody && dur > 0) {
+    const width = trackBody.clientWidth;
+    trackBody.scrollLeft = (anchor / dur) * width * zoom - width / 2;
+    ruler.scrollLeft = trackBody.scrollLeft;
+  }
+  drawRuler();
+}
+
+let lastFollowLeft = -1;
+function followPlayhead(pct) {
+  if (zoom <= 1 || !trackBody || !isPlayingNow()) return;
+  const x = (pct / 100) * trackBody.scrollWidth;
+  const left = trackBody.scrollLeft;
+  if (x < left || x > left + trackBody.clientWidth - 8) {
+    trackBody.scrollLeft = Math.max(0, x - trackBody.clientWidth * 0.1);
+    ruler.scrollLeft = trackBody.scrollLeft;
+  }
+  lastFollowLeft = x;
+}
+
+function isPlayingNow() {
+  return iconPause && !iconPause.classList.contains("hidden");
+}
+
+function snapTime(time, rectWidth) {
+  if (!snapOn) return time;
+  const dur = parseFloat(seek?.max || "0") || 0;
+  if (dur <= 0 || rectWidth <= 0) return time;
+  const threshold = (8 / rectWidth) * dur;
+  const points = [0, dur, ...clipStarts()];
+  let best = time;
+  let bestDist = threshold;
+  points.forEach((point) => {
+    const dist = Math.abs(point - time);
+    if (dist <= bestDist) {
+      bestDist = dist;
+      best = point;
+    }
+  });
+  return best;
+}
+
+function setSnap(on) {
+  snapOn = on;
+  snapBtn?.setAttribute("aria-pressed", String(on));
+  snapBtn?.classList.toggle("is-on", on);
+}
+snapBtn?.addEventListener("click", () => setSnap(!snapOn));
+setSnap(true);
+
+document.getElementById("btn-zoom-in")?.addEventListener("click", () => setZoom(zoom * 1.5));
+document.getElementById("btn-zoom-out")?.addEventListener("click", () => setZoom(zoom / 1.5));
+document.getElementById("btn-zoom-fit")?.addEventListener("click", () => setZoom(1));
+zoomSlider?.addEventListener("input", () => setZoom(parseFloat(zoomSlider.value) || 1));
+
+trackBody?.addEventListener("scroll", () => { if (ruler) ruler.scrollLeft = trackBody.scrollLeft; });
+ruler?.addEventListener("scroll", () => { if (trackBody) trackBody.scrollLeft = ruler.scrollLeft; });
+
+[trackBody, ruler].forEach((el) => {
+  el?.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey) return;
+    e.preventDefault();
+    setZoom(zoom * (e.deltaY < 0 ? 1.25 : 0.8));
+  }, { passive: false });
+});
+
+document.addEventListener("keydown", (e) => {
+  const el = e.target;
+  const tag = el?.tagName;
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || el?.isContentEditable) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (document.querySelector("dialog[open]")) return;
+  if (e.key === "+" || e.key === "=") {
+    e.preventDefault();
+    setZoom(zoom * 1.5);
+  } else if (e.key === "-" || e.key === "_") {
+    e.preventDefault();
+    setZoom(zoom / 1.5);
+  } else if (e.shiftKey && (e.key === "Z" || e.key === "z")) {
+    e.preventDefault();
+    setZoom(1);
+  } else if (e.key === "n" || e.key === "N") {
+    e.preventDefault();
+    setSnap(!snapOn);
+  }
+});
+
 function bindScrub(el, area) {
   if (!el) return;
   const timeAt = (clientX) => {
     const rect = (area || el).getBoundingClientRect();
     const dur = parseFloat(seek?.max || "0") || 0;
     if (rect.width <= 0 || dur <= 0) return null;
-    return ((clientX - rect.left) / rect.width) * dur;
+    return snapTime(((clientX - rect.left) / rect.width) * dur, rect.width);
   };
   el.addEventListener("pointerdown", (e) => {
     if (e.button !== 0) return;
@@ -269,8 +375,8 @@ function bindScrub(el, area) {
     el.addEventListener("pointercancel", up);
   });
 }
-bindScrub(ruler);
-bindScrub(playhead, trackBody);
+bindScrub(rulerInner);
+bindScrub(playhead, trackCanvas);
 if (playhead) playhead.style.pointerEvents = "auto";
 
 const overlayList = document.getElementById("overlay-list");

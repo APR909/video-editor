@@ -92,23 +92,23 @@
           <video id="source-video-b" class="source-video" muted playsinline preload="auto"></video>
         </div>
         <div class="transport">
-          <button id="btn-prev-clip" class="btn-transport" type="button" data-i18n-aria="layout.prevClip" aria-label="Clip anterior" title="Clip anterior">
+          <button id="btn-prev-clip" class="btn-transport" type="button" data-i18n-aria="layout.prevClip" aria-label="Clip anterior" data-i18n-title="tip.prevClip" title="Clip anterior (↑)">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M6 5h2v14H6zM20 5v14L9 12z"/></svg>
           </button>
-          <button id="btn-prev-frame" class="btn-transport" type="button" data-i18n-aria="layout.prevFrame" aria-label="Fotograma anterior">
+          <button id="btn-prev-frame" class="btn-transport" type="button" data-i18n-aria="layout.prevFrame" aria-label="Fotograma anterior" data-i18n-title="tip.prevFrame" title="Fotograma anterior (←)">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M15 5v14L6 12z"/><path d="M17 5h2v14h-2z"/></svg>
           </button>
-          <button id="btn-play" class="btn-icon" data-i18n-aria="preview.play" aria-label="Reproducir">
+          <button id="btn-play" class="btn-icon" data-i18n-aria="preview.play" aria-label="Reproducir" data-i18n-title="tip.play" title="Reproducir / pausar (Espacio)">
             <svg id="icon-play" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
             <svg id="icon-pause" viewBox="0 0 24 24" width="18" height="18" fill="currentColor" class="hidden" aria-hidden="true"><path d="M6 5h4v14H6zM14 5h4v14h-4z"/></svg>
           </button>
-          <button id="btn-next-frame" class="btn-transport" type="button" data-i18n-aria="layout.nextFrame" aria-label="Fotograma siguiente">
+          <button id="btn-next-frame" class="btn-transport" type="button" data-i18n-aria="layout.nextFrame" aria-label="Fotograma siguiente" data-i18n-title="tip.nextFrame" title="Fotograma siguiente (→)">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M9 5v14l9-7z"/><path d="M5 5h2v14H5z"/></svg>
           </button>
-          <button id="btn-next-clip" class="btn-transport" type="button" data-i18n-aria="layout.nextClip" aria-label="Clip siguiente">
+          <button id="btn-next-clip" class="btn-transport" type="button" data-i18n-aria="layout.nextClip" aria-label="Clip siguiente" data-i18n-title="tip.nextClip" title="Clip siguiente (↓)">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M16 5h2v14h-2zM4 5v14l11-7z"/></svg>
           </button>
-          <button id="btn-loop" class="btn-transport" type="button" aria-pressed="false" data-i18n-aria="layout.loop" aria-label="Repetir">
+          <button id="btn-loop" class="btn-transport" type="button" aria-pressed="false" data-i18n-aria="layout.loop" aria-label="Repetir" data-i18n-title="layout.loop" title="Repetir">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 0 1 4-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 0 1-4 4H4"/></svg>
           </button>
           <span id="time-current" class="mono time">0:00</span>
@@ -124,6 +124,7 @@
         <span class="dock-title" data-i18n="layout.inspector">Inspector</span>
       </div>
       <div id="clip-inspector" class="clip-inspector hidden"></div>
+      <p id="inspector-empty" class="inspector-empty" data-i18n="inspector.empty">Selecciona un clip en la línea de tiempo para ajustar su velocidad, recorte, volumen y fundidos.</p>
 
       <section class="inspector-block hidden" id="fx-panel">
         <p class="eyebrow mono" data-i18n="fx.eyebrow">// texto y filtros</p>
@@ -220,17 +221,26 @@
     <!-- TIMELINE -->
     <section class="panel timeline-dock" id="timeline-panel">
       <div class="timeline-toolbar">
-        <button id="btn-undo" class="btn-secondary" type="button" data-i18n="timeline.undo" disabled>Deshacer</button>
-        <button id="btn-redo" class="btn-secondary" type="button" data-i18n="timeline.redo" disabled>Rehacer</button>
-        <button id="btn-split" class="btn-secondary" type="button" data-i18n="timeline.split">Cortar</button>
-        <button id="btn-delete-clip" class="btn-secondary" type="button" data-i18n="timeline.delete">Borrar</button>
+        <button id="btn-undo" class="btn-secondary" type="button" data-i18n="timeline.undo" data-i18n-title="tip.undo" title="Deshacer (Ctrl+Z)" disabled>Deshacer</button>
+        <button id="btn-redo" class="btn-secondary" type="button" data-i18n="timeline.redo" data-i18n-title="tip.redo" title="Rehacer (Ctrl+Mayús+Z)" disabled>Rehacer</button>
+        <button id="btn-split" class="btn-secondary" type="button" data-i18n="timeline.split" data-i18n-title="tip.split" title="Cortar en el cabezal (B)">Cortar</button>
+        <button id="btn-delete-clip" class="btn-secondary" type="button" data-i18n="timeline.delete" data-i18n-title="tip.delete" title="Borrar el clip seleccionado (Supr)">Borrar</button>
+        <button id="btn-duplicate" class="btn-secondary" type="button" data-i18n="timeline.duplicate" data-i18n-title="tip.duplicate" title="Duplicar el clip seleccionado (Ctrl+D)">Duplicar</button>
+        <span class="toolbar-sep" aria-hidden="true"></span>
+        <button id="btn-snap" class="btn-secondary" type="button" aria-pressed="true" data-i18n="timeline.snap" data-i18n-title="tip.snap" title="Imán: el cabezal se pega a los bordes de los clips (N)">Imán</button>
+        <span class="toolbar-sep" aria-hidden="true"></span>
+        <button id="btn-zoom-out" class="btn-secondary btn-zoom" type="button" data-i18n-aria="timeline.zoomOut" aria-label="Alejar la línea de tiempo" data-i18n-title="tip.zoomOut" title="Alejar (−)">−</button>
+        <input id="timeline-zoom" class="timeline-zoom" type="range" min="1" max="8" step="0.25" value="1" data-i18n-aria="timeline.zoom" aria-label="Zoom de la línea de tiempo">
+        <button id="btn-zoom-in" class="btn-secondary btn-zoom" type="button" data-i18n-aria="timeline.zoomIn" aria-label="Acercar la línea de tiempo" data-i18n-title="tip.zoomIn" title="Acercar (+)">+</button>
+        <button id="btn-zoom-fit" class="btn-secondary" type="button" data-i18n="timeline.zoomFit" data-i18n-title="tip.zoomFit" title="Ajustar toda la línea de tiempo (Mayús+Z)">Ajustar</button>
+        <button id="btn-shortcuts" class="btn-secondary btn-zoom" type="button" data-i18n-aria="shortcuts.open" aria-label="Atajos de teclado" data-i18n-title="tip.shortcuts" title="Atajos de teclado (?)">?</button>
         <span id="timeline-tc" class="mono tc-readout">00:00:00:00</span>
         <span class="total-duration mono"><span data-i18n="timeline.total">Duración total:</span> <span id="total-duration">0:00</span></span>
       </div>
       <p class="eyebrow mono" data-i18n="timeline.eyebrow">// línea de tiempo</p>
       <h2 data-i18n="timeline.title">Clips</h2>
       <p class="panel-note" data-i18n="timeline.note">Recorta cada clip, córtalo en el cabezal, reordénalo o quítalo. Atajos: espacio reproduce, B corta, Supr borra, Ctrl/Cmd+Z deshace.</p>
-      <div class="ruler" id="timeline-ruler"></div>
+      <div class="ruler" id="timeline-ruler"><div class="ruler-inner" id="ruler-inner"></div></div>
       <div class="tracks">
         <div class="track-heads" aria-hidden="true">
           <div class="track-head track-head-v2">V2</div>
@@ -238,10 +248,13 @@
           <div class="track-head track-head-a1">A1</div>
         </div>
         <div class="track-body" id="track-body">
-          <div class="track-lane lane-v2" id="title-lane"></div>
-          <div id="clip-list" class="clip-list"></div>
-          <div id="audio-lane" class="audio-lane"></div>
-          <div class="playhead" id="timeline-playhead" aria-hidden="true"></div>
+          <div class="track-canvas" id="track-canvas">
+            <div class="track-lane lane-v2" id="title-lane"></div>
+            <div id="clip-list" class="clip-list"></div>
+            <div id="audio-lane" class="audio-lane"></div>
+            <div class="playhead" id="timeline-playhead" aria-hidden="true"></div>
+          </div>
+          <p class="timeline-empty" id="timeline-empty" data-i18n="timeline.empty">Aún no hay clips. Importa vídeos desde Medios.</p>
         </div>
       </div>
     </section>
@@ -258,6 +271,28 @@
   <span class="page-tab is-active" data-i18n="layout.edit">Edición</span>
   <a class="page-link mono" href="https://apr909.github.io/Portfolio/#projects" data-i18n="footer.back">← volver al portfolio</a>
 </nav>
+
+<dialog id="shortcuts-dialog" class="shortcuts-dialog" aria-labelledby="shortcuts-title">
+  <h2 id="shortcuts-title" data-i18n="shortcuts.title">Atajos de teclado</h2>
+  <dl class="shortcuts-list">
+    <dt><kbd>Espacio</kbd></dt><dd data-i18n="shortcuts.play">Reproducir / pausar</dd>
+    <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd data-i18n="shortcuts.frame">Fotograma anterior / siguiente</dd>
+    <dt><kbd>Mayús</kbd>+<kbd>←</kbd> <kbd>→</kbd></dt><dd data-i18n="shortcuts.second">Retroceder / avanzar 1 segundo</dd>
+    <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd data-i18n="shortcuts.clip">Clip anterior / siguiente</dd>
+    <dt><kbd data-i18n="shortcuts.homeEnd">Inicio</kbd> <kbd data-i18n="shortcuts.end">Fin</kbd></dt><dd data-i18n="shortcuts.startEnd">Ir al principio / al final</dd>
+    <dt><kbd>B</kbd></dt><dd data-i18n="shortcuts.split">Cortar en el cabezal</dd>
+    <dt><kbd data-i18n="shortcuts.del">Supr</kbd></dt><dd data-i18n="shortcuts.delete">Borrar el clip seleccionado</dd>
+    <dt><kbd>Ctrl</kbd>+<kbd>D</kbd></dt><dd data-i18n="shortcuts.duplicate">Duplicar el clip seleccionado</dd>
+    <dt><kbd>Ctrl</kbd>+<kbd>Z</kbd></dt><dd data-i18n="shortcuts.undo">Deshacer</dd>
+    <dt><kbd>Ctrl</kbd>+<kbd>Mayús</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd></dt><dd data-i18n="shortcuts.redo">Rehacer</dd>
+    <dt><kbd>N</kbd></dt><dd data-i18n="shortcuts.snap">Activar / desactivar el imán</dd>
+    <dt><kbd>+</kbd> <kbd>−</kbd></dt><dd data-i18n="shortcuts.zoom">Acercar / alejar la línea de tiempo</dd>
+    <dt><kbd>Mayús</kbd>+<kbd>Z</kbd></dt><dd data-i18n="shortcuts.fit">Ajustar la línea de tiempo</dd>
+    <dt><kbd>?</kbd></dt><dd data-i18n="shortcuts.help">Mostrar esta ayuda</dd>
+  </dl>
+  <p class="shortcuts-hint" data-i18n="shortcuts.resetHint">Doble clic en un deslizador para volver a su valor por defecto.</p>
+  <form method="dialog"><button class="btn-secondary" data-i18n="shortcuts.close">Cerrar</button></form>
+</dialog>
 
 <script src="js/main.js" type="module"></script>
 <script src="js/layout.js" type="module"></script>
