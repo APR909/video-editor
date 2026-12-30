@@ -95,3 +95,7 @@ Mediabunny, en `js/vendor/mediabunny.min.mjs`, es obra de Vanilagy y colaborador
 `type` puede ser `blur`, `vignette`, `grain`, `pixelate`, `chroma`, `mirror` o `sharpen`; `intensity` va de 0 a 1.
 
 Los elementos importados se guardan en el navegador (IndexedDB) y se pueden quitar con ×. Los archivos no válidos o demasiado grandes (LUT hasta 8 MB, PNG hasta 6 MB, JSON hasta 16 KB) muestran un error y no se añaden. Aplicar una LUT, un efecto o una transición se puede deshacer.
+
+## Pista de audio A2
+
+Con «+ Añadir audio (A2)» en Medios, o arrastrando archivos de audio (MP3, WAV, M4A, OGG…) a la zona de importación o a la línea de tiempo, se añaden clips a una pista A2 independiente, con su forma de onda. Cada clip se puede arrastrar por la línea de tiempo y, al seleccionarlo, ajustar en el Inspector su inicio, recorte, volumen y fundidos de entrada y salida, o quitarlo. Debajo de la barra de la línea de tiempo hay un mezclador con volumen y silencio para A1 (el audio de los vídeos) y para A2. La vista previa reproduce la mezcla sincronizada, también al buscar, pausar o repetir. Las exportaciones MP4 y AVI incluyen la misma mezcla, incluso si los vídeos no tienen audio. La duración la marcan los clips de vídeo: el audio que sobresalga del final se corta. Los cambios se pueden deshacer.

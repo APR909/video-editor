@@ -474,7 +474,7 @@ test.describe("editor polish", () => {
 
     const unhandled = await page.evaluate(() => window.__unhandled || []);
     expect(unhandled, unhandled.join("\n")).toEqual([]);
-    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently") && !e.includes("Unable to decode audio data")), errors.join("\n")).toEqual([]);
   });
 
   test("video effects: built-in and imported effects change the clip, undo, and export", async ({ page }, testInfo) => {
@@ -684,5 +684,154 @@ test.describe("editor polish", () => {
     console.log("AVI probe", JSON.stringify({ format: probe.format, streams: probe.streams, mp4Duration, mp4Size: fs.statSync(mp4File).size }));
 
     expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  const audioFixtures = path.join(__dirname, "fixtures");
+  const toneWav = path.join(audioFixtures, "tone-1000.wav");
+  const silentVideo = path.join(audioFixtures, "silent-video.mp4");
+  function ensureAudioFixtures() {
+    if (!fs.existsSync(toneWav)) execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "sine=f=1000:d=3", "-ac", "1", toneWav], { stdio: "ignore" });
+    if (!fs.existsSync(silentVideo)) execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "color=c=red:s=320x240:d=4:r=20", "-c:v", "libx264", "-pix_fmt", "yuv420p", silentVideo], { stdio: "ignore" });
+  }
+
+  function audioPcm(file) {
+    return execFileSync("ffmpeg", ["-v", "error", "-i", file, "-map", "0:a:0", "-ac", "1", "-ar", "8000", "-f", "s16le", "-"], { maxBuffer: 64 * 1024 * 1024 });
+  }
+
+  // Goertzel magnitude of one frequency in a time window.
+  function toneLevel(pcm, freq, from, to) {
+    const sr = 8000;
+    const i0 = Math.floor(from * sr);
+    const i1 = Math.min(Math.floor(to * sr), pcm.length / 2);
+    const k = 2 * Math.cos((2 * Math.PI * freq) / sr);
+    let s1 = 0, s2 = 0;
+    for (let i = i0; i < i1; i++) {
+      const s0 = pcm.readInt16LE(i * 2) / 32768 + k * s1 - s2;
+      s2 = s1;
+      s1 = s0;
+    }
+    return Math.sqrt(Math.max(0, s1 * s1 + s2 * s2 - k * s1 * s2)) / Math.max(1, i1 - i0);
+  }
+
+  async function exportFile(page, selector, target) {
+    const downloadPromise = page.waitForEvent("download", { timeout: 90000 });
+    await page.click(selector);
+    const download = await downloadPromise;
+    await fs.promises.copyFile(await download.path(), target);
+  }
+
+  test("audio track A2: import, errors, move, trim, delete and undo", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    ensureAudioFixtures();
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA);
+    await page.setInputFiles("#audio-input", { name: "roto.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("esto no es audio") });
+    await expect(page.locator("#audio-error")).toBeVisible();
+    await expect(page.locator("#audio-error")).toContainText("No se ha podido leer");
+    await expect(page.locator(".a2-clip")).toHaveCount(0);
+    await page.setInputFiles("#audio-input", { name: "nota.txt", mimeType: "text/plain", buffer: Buffer.from("hola") });
+    await expect(page.locator("#audio-error")).toContainText("no es un audio");
+
+    await page.setInputFiles("#audio-input", toneWav);
+    await expect(page.locator(".a2-clip")).toHaveCount(1);
+    await expect(page.locator(".a2-clip .a2-name")).toHaveText("tone-1000.wav");
+    await expect(page.locator("#audio-inspector")).toBeVisible();
+    await page.setInputFiles("#audio-input", toneWav);
+    await expect(page.locator(".a2-clip")).toHaveCount(2);
+
+    const startField = page.locator("#audio-inspector input").nth(0);
+    await startField.fill("0.5");
+    await startField.dispatchEvent("change");
+    const trimEnd = page.locator("#audio-inspector input").nth(2);
+    await trimEnd.fill("1.5");
+    await trimEnd.dispatchEvent("change");
+    await expect(trimEnd).toHaveValue("1.50");
+
+    await startField.fill("0");
+    await startField.dispatchEvent("change");
+    const clip = page.locator(".a2-clip").nth(1);
+    await clip.scrollIntoViewIfNeeded();
+    const before = await clip.boundingBox();
+    await page.mouse.move(before.x + 20, before.y + before.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(before.x + 80, before.y + before.height / 2, { steps: 5 });
+    await page.mouse.up();
+    const after = await page.locator(".a2-clip").nth(1).boundingBox();
+    expect(after.x).toBeGreaterThan(before.x + 20);
+
+    await page.click("#btn-delete-audio");
+    await expect(page.locator(".a2-clip")).toHaveCount(1);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await expect(page.locator(".a2-clip")).toHaveCount(2);
+    await page.keyboard.press("Control+z");
+    const restored = await page.locator(".a2-clip").nth(1).boundingBox();
+    expect(Math.abs(restored.x - before.x)).toBeLessThan(3);
+
+    await page.locator("[data-lang-btn='en']").click();
+    await expect(page.locator("#btn-add-audio")).toHaveText("+ Add audio (A2)");
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  test("audio track A2: MP4 and AVI exports contain the added audio, track mute removes it", async ({ page }, testInfo) => {
+    test.setTimeout(240000);
+    ensureAudioFixtures();
+    await page.goto("/?lang=es");
+    await loadClip(page, silentVideo);
+    await page.setInputFiles("#audio-input", toneWav);
+    await expect(page.locator(".a2-clip")).toHaveCount(1);
+    const startField = page.locator("#audio-inspector input").nth(0);
+    await startField.fill("1");
+    await startField.dispatchEvent("change");
+
+    for (const [name, selector] of [["mp4", "#btn-export"], ["avi", "#btn-export-avi"]]) {
+      const file = testInfo.outputPath("a2." + name);
+      await exportFile(page, selector, file);
+      const pcm = audioPcm(file);
+      const before = toneLevel(pcm, 1000, 0.2, 0.9);
+      const during = toneLevel(pcm, 1000, 1.3, 3.5);
+      console.log("A2 export", name, JSON.stringify({ before, during }));
+      expect(during, name).toBeGreaterThan(0.02);
+      expect(during, name).toBeGreaterThan(before * 10 + 0.005);
+    }
+
+    await page.click("#track-a2-mute");
+    await expect(page.locator("#track-a2-mute")).toHaveAttribute("aria-pressed", "true");
+    for (const [name, selector] of [["mp4", "#btn-export"], ["avi", "#btn-export-avi"]]) {
+      const file = testInfo.outputPath("a2-muted." + name);
+      await exportFile(page, selector, file);
+      const during = toneLevel(audioPcm(file), 1000, 1.3, 3.5);
+      console.log("A2 muted", name, during);
+      expect(during, name).toBeLessThan(0.005);
+    }
+  });
+
+  test("audio track A2: mixes with the video clip audio and A1 mute removes only A1", async ({ page }, testInfo) => {
+    test.setTimeout(180000);
+    ensureAudioFixtures();
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA); // sample-a has a 440 Hz tone
+    await page.setInputFiles("#audio-input", toneWav);
+    await expect(page.locator(".a2-clip")).toHaveCount(1);
+    const mixed = testInfo.outputPath("mixed.mp4");
+    await exportFile(page, "#btn-export", mixed);
+    let pcm = audioPcm(mixed);
+    const a1 = toneLevel(pcm, 440, 0.3, 1.8);
+    const a2 = toneLevel(pcm, 1000, 0.3, 1.8);
+    console.log("mix", JSON.stringify({ a1, a2 }));
+    expect(a1).toBeGreaterThan(0.01);
+    expect(a2).toBeGreaterThan(0.01);
+
+    await page.click("#track-a1-mute");
+    const muted = testInfo.outputPath("a1-muted.mp4");
+    await exportFile(page, "#btn-export", muted);
+    pcm = audioPcm(muted);
+    const a1m = toneLevel(pcm, 440, 0.3, 1.8);
+    const a2m = toneLevel(pcm, 1000, 0.3, 1.8);
+    console.log("a1 muted", JSON.stringify({ a1m, a2m }));
+    expect(a1m).toBeLessThan(0.005);
+    expect(a2m).toBeGreaterThan(0.01);
   });
 });

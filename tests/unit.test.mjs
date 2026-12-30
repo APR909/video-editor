@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { STRINGS, translate } from "../js/i18n.js";
+import { isAudioFile, audioTrackClipGain, trackGain, clampAudioTrim, mixAudioClips } from "../js/audiotrack.js";
 import { buildAvi, estimateFps, resampleFrames } from "../js/avi.js";
 import {
   clampTrim,
@@ -253,6 +254,40 @@ check("AVI frame helpers estimate fps and resample to constant frame rate", () =
   assert.equal(estimateFps([0]), 30);
   const frames = [{ time: 0, data: "a" }, { time: 0.5, data: "b" }, { time: 1, data: "c" }];
   assert.deepEqual(resampleFrames(frames, 4, 1.5), ["a", "a", "b", "b", "c", "c"]);
+});
+
+check("audio track helpers detect audio files, fades and trims", () => {
+  assert.equal(isAudioFile({ name: "song.MP3", type: "" }), true);
+  assert.equal(isAudioFile({ name: "voice.m4a", type: "audio/mp4" }), true);
+  assert.equal(isAudioFile({ name: "clip.mp4", type: "video/mp4" }), false);
+  const clip = { start: 1, trimStart: 0, trimEnd: 4, volume: 1, fadeIn: 1, fadeOut: 1 };
+  assert.equal(audioTrackClipGain(clip, 0.5), 0);
+  assert.equal(audioTrackClipGain(clip, 1), 0);
+  assert.ok(Math.abs(audioTrackClipGain(clip, 1.5) - 0.5) < 1e-9);
+  assert.equal(audioTrackClipGain(clip, 3), 1);
+  assert.ok(Math.abs(audioTrackClipGain(clip, 4.5) - 0.5) < 1e-9);
+  assert.equal(audioTrackClipGain(clip, 5), 0);
+  assert.equal(trackGain({ volume: 0.5, muted: false }), 0.5);
+  assert.equal(trackGain({ volume: 0.5, muted: true }), 0);
+  assert.deepEqual(clampAudioTrim(3, -1, 9), { trimStart: 0, trimEnd: 3 });
+});
+
+check("A2 clips mix into the output at their timeline position and are cut at the end", () => {
+  const sr = 100;
+  const tone = new Float32Array(sr * 2).fill(0.5);
+  const buffer = { sampleRate: sr, length: tone.length, channels: [tone] };
+  const output = [new Float32Array(sr * 3)];
+  mixAudioClips(output, sr, [{ start: 1, trimStart: 0, trimEnd: 2, volume: 1, fadeIn: 0, fadeOut: 0, buffer }], 1);
+  assert.equal(output[0][50], 0);
+  assert.equal(output[0][150], 0.5);
+  assert.equal(output[0][290], 0.5);
+  const cut = [new Float32Array(sr * 2)];
+  mixAudioClips(cut, sr, [{ start: 1.5, trimStart: 0, trimEnd: 2, volume: 1, fadeIn: 0, fadeOut: 0, buffer }], 1);
+  assert.equal(cut[0].length, sr * 2);
+  assert.equal(cut[0][199], 0.5);
+  const muted = [new Float32Array(sr * 3)];
+  mixAudioClips(muted, sr, [{ start: 0, trimStart: 0, trimEnd: 2, volume: 1, fadeIn: 0, fadeOut: 0, buffer }], 0);
+  assert.ok(muted[0].every((v) => v === 0));
 });
 
 const failures = results.filter((item) => !item.passed);

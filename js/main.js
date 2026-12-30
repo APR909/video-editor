@@ -18,6 +18,9 @@ import {
   applyEffectStack, applyLutToCanvas,
 } from "./customfx.js";
 import { STORAGE_KEY, translate } from "./i18n.js";
+import { createAudioTrack } from "./audio-ui.js";
+import { mixAudioClips } from "./audiotrack.js";
+import { isAudioFile } from "./audiotrack.js";
 import { buildAvi, estimateFps, resampleFrames } from "./avi.js";
 
 // ============================================================
@@ -33,6 +36,7 @@ let selectedClipId = null;
 let undoStack = [];
 let redoStack = [];
 let historyLock = false;
+let audioTrack = null;
 
 // Custom library: imported LUTs, luma transitions and effect presets, plus built-in video effects.
 let customLuts = [];        // { id, name, lut }
@@ -169,6 +173,7 @@ function setLang(next, { persist = true, updateUrl = false } = {}) {
   }
   if (overlays.length) renderOverlays();
   renderLibrary();
+  audioTrack?.render();
   document.querySelectorAll(".field-error[data-key]").forEach((el) => { if (el.dataset.key) el.textContent = t(el.dataset.key); });
   const sel = clips.find((c) => c.id === selectedClipId);
   if (sel) renderClipEffects(sel);
@@ -328,7 +333,7 @@ fileInput.addEventListener("change", () => {
 dropzone.addEventListener("drop", (e) => {
   const files = [...e.dataTransfer.files].filter((f) => f.type.startsWith("video/"));
   if (files.length) importFiles(files);
-  else if (e.dataTransfer.files.length) showFileError("import.fileError");
+  else if (e.dataTransfer.files.length && ![...e.dataTransfer.files].some(isAudioFile)) showFileError("import.fileError");
 });
 
 async function importFiles(files) {
@@ -508,6 +513,7 @@ function snapshotState() {
     selectedClipId,
     nextClipId,
     nextOverlayId,
+    audio: audioTrack ? audioTrack.snapshot() : null,
   };
 }
 
@@ -515,6 +521,7 @@ function restoreState(snap) {
   historyLock = true;
   clips = snap.clips.map((clip) => hydrateClip({ ...clip, transform: clampTransform(clip.transform) }));
   overlays = snap.overlays.map((ov) => ({ ...ov }));
+  if (snap.audio && audioTrack) audioTrack.restore(snap.audio);
   activeLutId = snap.activeLutId ?? null;
   lutIntensity = snap.lutIntensity ?? 1;
   selectedClipId = snap.selectedClipId;
@@ -613,6 +620,7 @@ function afterTimelineMutation({ reset = true } = {}) {
   renderInspector();
   updateHistoryButtons();
   updateExportButtons();
+  audioTrack?.render();
   if (!clips.length) {
     [previewPanel, fxPanel, clipEffectsBlock].forEach((p) => p?.classList.add("hidden"));
     exportStatusEl.textContent = "";
@@ -661,6 +669,8 @@ function renderTimeline() {
     row.addEventListener("click", (e) => {
       if (e.target.closest("button, input, select")) return;
       selectedClipId = clip.id;
+      audioTrack?.clearSelection();
+      audioTrack?.render();
       renderTimeline();
       renderInspector();
     });
@@ -846,6 +856,8 @@ function renderTimeline() {
     waveClip.appendChild(wave);
     waveClip.addEventListener("click", () => {
       selectedClipId = clip.id;
+      audioTrack?.clearSelection();
+      audioTrack?.render();
       renderTimeline();
       renderInspector();
     });
@@ -1025,6 +1037,7 @@ function splitAtPlayhead() {
 }
 
 function rippleDeleteSelected() {
+  if (audioTrack.deleteSelected()) return;
   const clip = clips.find((item) => item.id === selectedClipId);
   if (!clip) return;
   pushHistory();
@@ -1320,7 +1333,7 @@ function applyActiveClipVolume() {
   const clip = clips[activeClipIndex];
   if (!clip) return;
   const fade = audioFadeGain(clip, sourceVideo.currentTime || clip.trimStart);
-  sourceVideo.volume = clip.muted ? 0 : clip.volume * fade;
+  sourceVideo.volume = (clip.muted ? 0 : clip.volume * fade) * (audioTrack ? audioTrack.a1Gain() : 1);
   sourceVideo.playbackRate = clipSpeed(clip);
 }
 
@@ -1366,6 +1379,7 @@ async function seekToGlobalTime(time) {
     sourceVideoB.pause();
   }
   await seekMedia(sourceVideo, localTime);
+  audioTrack?.syncPlayback(time, isPlaying, currentSpeed());
 }
 
 let transitionPrepared = false;
@@ -1557,6 +1571,7 @@ btnPlay.addEventListener("click", async () => {
     isPlaying = false;
     sourceVideo.pause();
     sourceVideoB.pause();
+    audioTrack.pauseAll();
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
     btnPlay.setAttribute("aria-label", t("preview.play"));
@@ -1595,11 +1610,13 @@ function playLoop() {
     timeCurrentEl.textContent = formatTime(globalTime);
   }
   drawCurrentFrame();
+  audioTrack.syncPlayback(globalTime, true, currentSpeed());
   rafId = requestAnimationFrame(playLoop);
 }
 
 async function advanceToNextClip() {
   sourceVideo.pause();
+  audioTrack.pauseAll();
   if (activeClipIndex >= clips.length - 1) {
     isPlaying = false;
     iconPlay.classList.remove("hidden");
@@ -1610,6 +1627,7 @@ async function advanceToNextClip() {
     try {
       await seekToGlobalTime(0);
       drawCurrentFrame();
+      audioTrack.syncPlayback(0, false);
     } catch (err) {
       console.error(err);
       showFileError("import.mediaError");
@@ -1656,6 +1674,7 @@ seekEl.addEventListener("change", async () => {
     showFileError("import.mediaError");
   }
   isSeeking = false;
+  audioTrack.syncPlayback(parseFloat(seekEl.value) || 0, false);
   if (wasPlaying) {
     isPlaying = true;
     applyActiveClipVolume();
@@ -1805,6 +1824,12 @@ async function startExport(requestedFormat) {
       }
     }
     const collectAudio = wantAvi || Boolean(audioSource);
+    const a1Pieces = [];
+    let a1Cursor = 0;
+    const keepA1 = (buffer) => {
+      a1Pieces.push({ start: a1Cursor, buffer });
+      a1Cursor += buffer.duration;
+    };
 
     if (output) await output.start();
     throwIfAborted(signal);
@@ -1978,8 +2003,7 @@ async function startExport(requestedFormat) {
               throwIfAborted(signal);
               const buf = applyClipAudioGain(sample.toAudioBuffer(), clip, sample.timestamp);
               const retimed = await retimeAudioBuffer(buf, speed);
-              if (wantAvi) aviAudio.push(retimed);
-              else await audioSource.add(retimed);
+              keepA1(retimed);
             } finally {
               sample.close();
             }
@@ -1987,13 +2011,19 @@ async function startExport(requestedFormat) {
         } else if (audioLen > 0) {
           throwIfAborted(signal);
           const silence = await silentAudioBuffer(audioLen, targetSampleRate, targetChannels);
-          if (wantAvi) aviAudio.push(silence);
-          else await audioSource.add(silence);
+          keepA1(silence);
         }
       }
 
       processedDuration = globalStart + Math.max(0, (normalEnd - normalStart) / speed) + transOut;
       setExportProgress(totalDuration ? processedDuration / totalDuration : 0);
+    }
+
+    if (collectAudio) {
+      const mixed = await mixExportAudio(a1Pieces, totalDuration, targetSampleRate, targetChannels);
+      throwIfAborted(signal);
+      if (wantAvi) aviAudio.push(mixed);
+      else await audioSource.add(mixed);
     }
 
     throwIfAborted(signal);
@@ -2103,7 +2133,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Delete" || e.key === "Backspace") {
     e.preventDefault();
-    rippleDeleteSelected();
+    if (!audioTrack.deleteSelected()) rippleDeleteSelected();
     return;
   }
   if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -2537,3 +2567,63 @@ function renderClipEffects(clip) {
 
 renderLibrary();
 loadLibrary();
+
+// ============================================================
+// AUDIO TRACK (A2) — independent music/voice clips mixed with A1
+// ============================================================
+
+function currentSpeed() {
+  return clipSpeed(clips[activeClipIndex] || clips[0] || {});
+}
+
+audioTrack = createAudioTrack({
+  t,
+  pushHistory,
+  beginGesture: beginHistoryGesture,
+  commitGesture: commitHistoryGesture,
+  trackGesture: trackHistoryGesture,
+  videoDuration: () => (clips.length ? getTotalDuration() : 0),
+  playhead: () => currentPlayheadTime(),
+  isPlaying: () => isPlaying,
+  speed: currentSpeed,
+  applyVideoVolume: () => applyActiveClipVolume(),
+  onSelectAudio: () => {
+    renderInspector();
+  },
+  refresh: () => {
+    audioTrack.render();
+    document.dispatchEvent(new Event("timeline-layout"));
+  },
+});
+audioTrack.render();
+
+/** Mix A1 pieces (already placed one after another) with the A2 clips into one buffer cut at the video end. */
+async function mixExportAudio(pieces, totalDuration, sampleRate, channels) {
+  const total = Math.max(1, Math.round(totalDuration * sampleRate));
+  const output = Array.from({ length: channels }, () => new Float32Array(total));
+  const a1 = audioTrack.a1Gain();
+  for (const piece of pieces) {
+    const buf = piece.buffer;
+    const offset = Math.round(piece.start * sampleRate);
+    const ratio = buf.sampleRate / sampleRate;
+    for (let i = 0; i < Math.round(buf.duration * sampleRate); i++) {
+      const at = offset + i;
+      if (at >= total) break;
+      const pos = i * ratio;
+      const j = Math.floor(pos);
+      if (j >= buf.length) break;
+      const frac = pos - j;
+      for (let ch = 0; ch < channels; ch++) {
+        const src = buf.getChannelData(Math.min(ch, buf.numberOfChannels - 1));
+        const a = src[j];
+        const b = j + 1 < buf.length ? src[j + 1] : a;
+        output[ch][at] += (a + (b - a) * frac) * a1;
+      }
+    }
+  }
+  mixAudioClips(output, sampleRate, audioTrack.exportClips(), audioTrack.a2Gain());
+  const ctx = new OfflineAudioContext(channels, total, sampleRate);
+  const result = ctx.createBuffer(channels, total, sampleRate);
+  for (let ch = 0; ch < channels; ch++) result.copyToChannel(output[ch], ch);
+  return result;
+}
