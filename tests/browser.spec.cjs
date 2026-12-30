@@ -834,4 +834,140 @@ test.describe("editor polish", () => {
     expect(a1m).toBeLessThan(0.005);
     expect(a2m).toBeGreaterThan(0.01);
   });
+
+  test("audio track A2 preview: sync, 1x rate, continuous across cuts, pause, seek and mixer", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    fs.mkdirSync(audioFixtures, { recursive: true });
+    const longWav = path.join(audioFixtures, "tone-1000-long.wav");
+    if (!fs.existsSync(longWav)) execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "sine=f=1000:d=6", "-ac", "1", longWav], { stdio: "ignore" });
+    await page.addInitScript(() => {
+      window.__a2 = [];
+      window.__a2Pauses = 0;
+      const play = HTMLMediaElement.prototype.play;
+      const pause = HTMLMediaElement.prototype.pause;
+      HTMLMediaElement.prototype.play = function () {
+        if (this instanceof HTMLAudioElement && !window.__a2.includes(this)) window.__a2.push(this);
+        return play.call(this);
+      };
+      HTMLMediaElement.prototype.pause = function () {
+        if (this instanceof HTMLAudioElement && !this.paused) window.__a2Pauses++;
+        return pause.call(this);
+      };
+    });
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA);
+    await page.setInputFiles("#file-input", sampleB);
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+    await page.locator("#clip-list .clip-row").first().click();
+    const speed = page.locator("#clip-inspector input[aria-label='Velocidad']");
+    await speed.evaluate((el) => {
+      el.value = "2";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await expect(page.locator("#clip-list .clip-row").first()).toHaveAttribute("data-length", "1");
+    await page.setInputFiles("#audio-input", longWav);
+    await expect(page.locator(".a2-clip")).toHaveCount(1);
+
+    const state = () => page.evaluate(() => {
+      const a = window.__a2[0];
+      const playhead = Number(document.getElementById("seek").value);
+      return {
+        count: window.__a2.length,
+        playhead,
+        time: a ? a.currentTime : null,
+        diff: a ? Math.abs(a.currentTime - playhead) : null,
+        paused: a ? a.paused : true,
+        rate: a ? a.playbackRate : null,
+        volume: a ? a.volume : null,
+        pauses: window.__a2Pauses,
+      };
+    });
+    const expectSync = async () => {
+      await expect.poll(async () => {
+        const s = await state();
+        return !s.paused && s.diff < 0.2;
+      }, { timeout: 5000 }).toBe(true);
+    };
+    const setRange = (selector, value) => page.locator(selector).evaluate((el, v) => {
+      el.value = String(v);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    }, value);
+
+    await page.click("#btn-play");
+    await expectSync();
+    for (let i = 0; i < 3; i++) {
+      await page.waitForTimeout(150);
+      const s = await state();
+      expect(s.paused).toBe(false);
+      expect(s.rate).toBe(1);
+      expect(s.diff, JSON.stringify(s)).toBeLessThan(0.25);
+    }
+
+    // Cross the cut into the second video clip without pausing A2.
+    await expect.poll(async () => (await state()).playhead, { timeout: 5000 }).toBeGreaterThan(1.3);
+    await expectSync();
+    const crossed = await state();
+    expect(crossed.pauses).toBe(0);
+    expect(crossed.count).toBe(1);
+
+    await page.click("#btn-play");
+    await expect(page.locator("#source-video")).toHaveJSProperty("paused", true);
+    await expect.poll(async () => (await state()).paused).toBe(true);
+
+    await page.locator("#seek").evaluate((el) => {
+      el.value = "0.4";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.waitForTimeout(300);
+    expect((await state()).paused).toBe(true);
+    await page.click("#btn-play");
+    await expectSync();
+    const resumed = await state();
+    expect(resumed.time).toBeLessThan(1.1);
+    expect(resumed.rate).toBe(1);
+
+    // Seek while playing.
+    await page.locator("#seek").evaluate((el) => {
+      el.value = "1.5";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await expect.poll(async () => {
+      const s = await state();
+      return !s.paused && s.time >= 1.45 && s.diff < 0.2;
+    }).toBe(true);
+
+    await setRange("#track-a2-volume", 0.4);
+    await expect.poll(async () => (await state()).volume).toBeCloseTo(0.4, 2);
+    await page.click("#track-a2-mute");
+    await expect.poll(async () => (await state()).volume).toBe(0);
+    await page.click("#track-a2-mute");
+    await expect.poll(async () => (await state()).volume).toBeCloseTo(0.4, 2);
+
+    // Stop at the end of the video.
+    await expect(page.locator("#btn-play")).toHaveAttribute("aria-label", "Reproducir", { timeout: 5000 });
+    await expect.poll(async () => (await state()).paused).toBe(true);
+
+    // Loop starts A2 again from the beginning.
+    await page.click("#btn-loop");
+    await page.click("#btn-play");
+    await expectSync();
+    await page.locator("#seek").evaluate((el) => {
+      el.value = "2.6";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await expect.poll(async () => {
+      const s = await state();
+      return !s.paused && s.playhead > 0.1 && s.playhead < 1 && s.diff < 0.2;
+    }, { timeout: 5000 }).toBe(true);
+    await page.click("#btn-loop");
+    if ((await page.locator("#btn-play").getAttribute("aria-label")) === "Pausar") await page.click("#btn-play");
+    await expect.poll(async () => (await state()).paused).toBe(true);
+
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
 });

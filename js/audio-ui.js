@@ -131,7 +131,7 @@ export function createAudioTrack(api) {
   }
 
   /** Keep A2 playback aligned with the timeline. Called from the play loop, seeks and pauses. */
-  function syncPlayback(time, playing, speed = 1) {
+  function syncPlayback(time, playing) {
     const videoEnd = api.videoDuration();
     for (const clip of clips) {
       const el = players.get(clip.id);
@@ -146,7 +146,6 @@ export function createAudioTrack(api) {
         continue;
       }
       const target = clip.trimStart + Math.max(0, local);
-      if (Math.abs(el.playbackRate - speed) > 0.001) el.playbackRate = speed;
       if (el.paused) {
         try { el.currentTime = target; } catch { /* not ready yet */ }
         el.play().catch(() => {});
@@ -300,7 +299,7 @@ export function createAudioTrack(api) {
         gesture();
         apply(n);
         renderLane();
-        syncPlayback(api.playhead(), api.isPlaying(), api.speed());
+        syncPlayback(api.playhead(), api.isPlaying());
       }, commit);
       field.querySelector("input").addEventListener("focus", gesture);
       inspector.appendChild(field);
@@ -347,7 +346,7 @@ export function createAudioTrack(api) {
       slider.addEventListener("input", () => {
         tracks[key].volume = clamp01(slider.value);
         api.applyVideoVolume();
-        syncPlayback(api.playhead(), api.isPlaying(), api.speed());
+        syncPlayback(api.playhead(), api.isPlaying());
       });
       slider.addEventListener("change", () => api.commitGesture());
       const mute = document.createElement("button");
@@ -361,7 +360,7 @@ export function createAudioTrack(api) {
         tracks[key].muted = !tracks[key].muted;
         api.applyVideoVolume();
         renderMixer();
-        syncPlayback(api.playhead(), api.isPlaying(), api.speed());
+        syncPlayback(api.playhead(), api.isPlaying());
       });
       group.append(label, slider, mute);
       mixer.appendChild(group);

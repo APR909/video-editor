@@ -1339,6 +1339,7 @@ function applyActiveClipVolume() {
 
 function resetPlayhead() {
   isPlaying = false;
+  audioTrack?.pauseAll();
   activeClipIndex = -1;
   iconPlay.classList.remove("hidden");
   iconPause.classList.add("hidden");
@@ -1379,7 +1380,7 @@ async function seekToGlobalTime(time) {
     sourceVideoB.pause();
   }
   await seekMedia(sourceVideo, localTime);
-  audioTrack?.syncPlayback(time, isPlaying, currentSpeed());
+  audioTrack?.syncPlayback(time, isPlaying);
 }
 
 let transitionPrepared = false;
@@ -1590,6 +1591,7 @@ btnPlay.addEventListener("click", async () => {
   } catch (err) {
     console.error(err);
     isPlaying = false;
+    audioTrack.pauseAll();
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
     btnPlay.setAttribute("aria-label", t("preview.play"));
@@ -1610,15 +1612,15 @@ function playLoop() {
     timeCurrentEl.textContent = formatTime(globalTime);
   }
   drawCurrentFrame();
-  audioTrack.syncPlayback(globalTime, true, currentSpeed());
+  audioTrack.syncPlayback(globalTime, true);
   rafId = requestAnimationFrame(playLoop);
 }
 
 async function advanceToNextClip() {
   sourceVideo.pause();
-  audioTrack.pauseAll();
   if (activeClipIndex >= clips.length - 1) {
     isPlaying = false;
+    audioTrack.pauseAll();
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
     btnPlay.setAttribute("aria-label", t("preview.play"));
@@ -1647,11 +1649,19 @@ async function advanceToNextClip() {
     if (isPlaying) {
       applyActiveClipVolume();
       await sourceVideo.play();
-      rafId = requestAnimationFrame(playLoop);
+      if (isPlaying) {
+        rafId = requestAnimationFrame(playLoop);
+      } else {
+        sourceVideo.pause();
+        audioTrack.pauseAll();
+      }
+    } else {
+      audioTrack.pauseAll();
     }
   } catch (err) {
     console.error(err);
     isPlaying = false;
+    audioTrack.pauseAll();
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
     btnPlay.setAttribute("aria-label", t("preview.play"));
@@ -2572,10 +2582,6 @@ loadLibrary();
 // AUDIO TRACK (A2) — independent music/voice clips mixed with A1
 // ============================================================
 
-function currentSpeed() {
-  return clipSpeed(clips[activeClipIndex] || clips[0] || {});
-}
-
 audioTrack = createAudioTrack({
   t,
   pushHistory,
@@ -2585,7 +2591,6 @@ audioTrack = createAudioTrack({
   videoDuration: () => (clips.length ? getTotalDuration() : 0),
   playhead: () => currentPlayheadTime(),
   isPlaying: () => isPlaying,
-  speed: currentSpeed,
   applyVideoVolume: () => applyActiveClipVolume(),
   onSelectAudio: () => {
     renderInspector();
