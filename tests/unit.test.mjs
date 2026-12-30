@@ -1,3 +1,4 @@
+import { processVoiceIsolation, voiceFilterParams } from "../js/voice.js";
 import assert from "node:assert/strict";
 import { STRINGS, translate } from "../js/i18n.js";
 import { isAudioFile, audioTrackClipGain, trackGain, clampAudioTrim, mixAudioClips } from "../js/audiotrack.js";
@@ -309,6 +310,36 @@ check("color wheels and curves skip work when neutral and shift channels when ed
   assert.ok(evalCurve(curved.curves.master, 0.5) > 0.78);
   const cLuts = buildColorGradeLuts(curved);
   assert.ok(cLuts.r[128] > 180 && cLuts.g[128] > 180 && cLuts.b[128] > 180);
+});
+
+
+check("voice isolation DSP cuts low rumble and high hiss while preserving speech band", () => {
+  const sr = 44100;
+  const n = sr;
+  const rms = (arr) => {
+    let s = 0;
+    for (let i = Math.floor(arr.length * 0.2); i < arr.length; i++) s += arr[i] * arr[i];
+    return Math.sqrt(s / (arr.length * 0.8));
+  };
+  const sine = (hz, amp = 0.5) => {
+    const a = new Float32Array(n);
+    for (let i = 0; i < n; i++) a[i] = amp * Math.sin((2 * Math.PI * hz * i) / sr);
+    return a;
+  };
+  const hum = sine(50, 0.5);
+  const voice = sine(1000, 0.5);
+  const hiss = sine(12000, 0.5);
+  const quietNoise = sine(1000, 0.01);
+  const humBefore = rms(hum), voiceBefore = rms(voice), hissBefore = rms(hiss), quietBefore = rms(quietNoise);
+  processVoiceIsolation([hum], sr, 0.9);
+  processVoiceIsolation([voice], sr, 0.9);
+  processVoiceIsolation([hiss], sr, 0.9);
+  processVoiceIsolation([quietNoise], sr, 0.9);
+  assert.ok(rms(hum) < humBefore * 0.35, "50 Hz rumble should drop sharply");
+  assert.ok(rms(hiss) < hissBefore * 0.35, "12 kHz hiss should drop sharply");
+  assert.ok(rms(voice) > voiceBefore * 0.85, "1 kHz speech band should remain strong");
+  assert.ok(rms(quietNoise) < quietBefore * 0.45, "quiet noise floor should be gated");
+  assert.equal(voiceFilterParams(false, 1).active, false);
 });
 
 const failures = results.filter((item) => !item.passed);

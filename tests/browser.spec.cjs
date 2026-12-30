@@ -1026,4 +1026,46 @@ test.describe("editor polish", () => {
     expect(unhandled, unhandled.join("\n")).toEqual([]);
     expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
   });
+
+  test("voice isolation DSP: per-track toggle, strength, undo and quieter rumble in MP4 and AVI export", async ({ page }, testInfo) => {
+    test.setTimeout(180000);
+    const errors = attachErrorGuards(page);
+    const rumbleClip = testInfo.outputPath("rumble.mp4");
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "color=c=0x223344:s=320x180:d=1.5:r=20",
+      "-f", "lavfi", "-i", "sine=frequency=50:duration=1.5:sample_rate=44100",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", rumbleClip,
+    ], { stdio: "ignore" });
+    await page.goto("/?lang=es");
+    await loadClip(page, rumbleClip);
+
+    const rawMp4 = testInfo.outputPath("voice-raw.mp4");
+    await exportFile(page, "#btn-export", rawMp4);
+
+    // Enable voice isolation on A1 and crank strength to 1.0
+    await page.click("#track-a1-voice");
+    await expect(page.locator("#track-a1-voice")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#track-a1-voice-strength")).toBeEnabled();
+    await page.locator("#track-a1-voice-strength").fill("1");
+
+    const cleanMp4 = testInfo.outputPath("voice-clean.mp4");
+    const cleanAvi = testInfo.outputPath("voice-clean.avi");
+    await exportFile(page, "#btn-export", cleanMp4);
+    await exportFile(page, "#btn-export-avi", cleanAvi);
+
+    const rawLevel = toneLevel(audioPcm(rawMp4), 50, 0.3, 1.2);
+    expect(rawLevel).toBeGreaterThan(0.05);
+    expect(toneLevel(audioPcm(cleanMp4), 50, 0.3, 1.2)).toBeLessThan(rawLevel * 0.35);
+    expect(toneLevel(audioPcm(cleanAvi), 50, 0.3, 1.2)).toBeLessThan(rawLevel * 0.35);
+
+    // Undo disables voice isolation after reverting strength + toggle
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#track-a1-voice")).toHaveAttribute("aria-pressed", "false");
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
 });

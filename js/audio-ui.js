@@ -3,12 +3,16 @@
 import {
   isAudioFile, clamp01, audioClipLength, audioTrackClipGain, trackGain, clampAudioTrim, MAX_AUDIO_BYTES,
 } from "./audiotrack.js";
+import { clampStrength, syncMediaVoiceFilter } from "./voice.js";
 
 export function createAudioTrack(api) {
   const t = (key, vars) => api.t(key, vars);
   let media = [];  // { id, name, duration, url, peaks, buffer: { sampleRate, length, channels } }
   let clips = [];  // { id, mediaId, start, trimStart, trimEnd, volume, fadeIn, fadeOut }
-  let tracks = { a1: { volume: 1, muted: false }, a2: { volume: 1, muted: false } };
+  let tracks = {
+    a1: { volume: 1, muted: false, voiceIsolation: false, voiceStrength: 0.7 },
+    a2: { volume: 1, muted: false, voiceIsolation: false, voiceStrength: 0.7 },
+  };
   let nextMediaId = 1;
   let nextClipId = 1;
   let selectedId = null;
@@ -141,6 +145,7 @@ export function createAudioTrack(api) {
       const active = playing && local >= -0.02 && local < len && (videoEnd <= 0 || time < videoEnd);
       const gain = audioTrackClipGain(clip, Math.max(clip.start, time)) * trackGain(tracks.a2);
       el.volume = Math.max(0, Math.min(1, gain));
+      syncMediaVoiceFilter(el, tracks.a2.voiceIsolation, tracks.a2.voiceStrength);
       if (!active) {
         if (!el.paused) el.pause();
         continue;
@@ -362,9 +367,45 @@ export function createAudioTrack(api) {
         renderMixer();
         syncPlayback(api.playhead(), api.isPlaying());
       });
-      group.append(label, slider, mute);
+      const voiceBtn = document.createElement("button");
+      voiceBtn.type = "button";
+      voiceBtn.className = "btn-secondary mixer-voice" + (tracks[key].voiceIsolation ? " is-on" : "");
+      voiceBtn.id = "track-" + key + "-voice";
+      voiceBtn.textContent = t("audio.voice");
+      voiceBtn.title = t("audio.voiceHint");
+      voiceBtn.setAttribute("aria-pressed", String(Boolean(tracks[key].voiceIsolation)));
+      voiceBtn.addEventListener("click", () => {
+        api.pushHistory();
+        tracks[key].voiceIsolation = !tracks[key].voiceIsolation;
+        api.applyVideoVolume();
+        renderMixer();
+        syncPlayback(api.playhead(), api.isPlaying());
+      });
+      const voiceRange = document.createElement("input");
+      voiceRange.type = "range";
+      voiceRange.className = "mixer-voice-range";
+      voiceRange.min = "0";
+      voiceRange.max = "1";
+      voiceRange.step = "0.05";
+      voiceRange.value = String(clampStrength(tracks[key].voiceStrength, 0.7));
+      voiceRange.id = "track-" + key + "-voice-strength";
+      voiceRange.disabled = !tracks[key].voiceIsolation;
+      voiceRange.title = t("audio.voiceHint");
+      voiceRange.setAttribute("aria-label", t("audio.voiceStrength", { track: key.toUpperCase() }));
+      api.trackGesture(voiceRange);
+      voiceRange.addEventListener("input", () => {
+        tracks[key].voiceStrength = clampStrength(voiceRange.value, 0.7);
+        api.applyVideoVolume();
+        syncPlayback(api.playhead(), api.isPlaying());
+      });
+      voiceRange.addEventListener("change", () => api.commitGesture());
+      group.append(label, slider, mute, voiceBtn, voiceRange);
       mixer.appendChild(group);
     }
+    const note = document.createElement("span");
+    note.className = "mixer-dsp-note";
+    note.textContent = t("audio.voiceHint");
+    mixer.appendChild(note);
   }
 
   function render() {
@@ -410,6 +451,7 @@ export function createAudioTrack(api) {
     clearSelection: () => { selectedId = null; },
     a1Gain: () => trackGain(tracks.a1),
     a2Gain: () => trackGain(tracks.a2),
+    trackVoice: (key) => ({ enabled: Boolean(tracks[key]?.voiceIsolation), strength: clampStrength(tracks[key]?.voiceStrength, 0.7) }),
     exportClips: () => clips.map((c) => ({ ...c, buffer: mediaOf(c)?.buffer || null })),
     hasClips: () => clips.length > 0,
   };

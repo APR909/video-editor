@@ -21,6 +21,7 @@ import { STORAGE_KEY, translate } from "./i18n.js";
 import { createAudioTrack } from "./audio-ui.js";
 import { createColorGradeUi } from "./colorgrade-ui.js";
 import { mixAudioClips } from "./audiotrack.js";
+import { processVoiceIsolation, syncMediaVoiceFilter } from "./voice.js";
 import { isAudioFile } from "./audiotrack.js";
 import { buildAvi, estimateFps, resampleFrames } from "./avi.js";
 
@@ -1340,6 +1341,8 @@ function applyActiveClipVolume() {
   const fade = audioFadeGain(clip, sourceVideo.currentTime || clip.trimStart);
   sourceVideo.volume = (clip.muted ? 0 : clip.volume * fade) * (audioTrack ? audioTrack.a1Gain() : 1);
   sourceVideo.playbackRate = clipSpeed(clip);
+  const v = audioTrack?.trackVoice("a1");
+  if (v) syncMediaVoiceFilter(sourceVideo, v.enabled, v.strength);
 }
 
 function resetPlayhead() {
@@ -2620,7 +2623,7 @@ colorGradeUi = createColorGradeUi({
 /** Mix A1 pieces (already placed one after another) with the A2 clips into one buffer cut at the video end. */
 async function mixExportAudio(pieces, totalDuration, sampleRate, channels) {
   const total = Math.max(1, Math.round(totalDuration * sampleRate));
-  const output = Array.from({ length: channels }, () => new Float32Array(total));
+  const a1Buf = Array.from({ length: channels }, () => new Float32Array(total));
   const a1 = audioTrack.a1Gain();
   for (const piece of pieces) {
     const buf = piece.buffer;
@@ -2637,11 +2640,23 @@ async function mixExportAudio(pieces, totalDuration, sampleRate, channels) {
         const src = buf.getChannelData(Math.min(ch, buf.numberOfChannels - 1));
         const a = src[j];
         const b = j + 1 < buf.length ? src[j + 1] : a;
-        output[ch][at] += (a + (b - a) * frac) * a1;
+        a1Buf[ch][at] += (a + (b - a) * frac) * a1;
       }
     }
   }
-  mixAudioClips(output, sampleRate, audioTrack.exportClips(), audioTrack.a2Gain());
+  const a1Voice = audioTrack.trackVoice("a1");
+  if (a1Voice.enabled && a1Voice.strength > 0) processVoiceIsolation(a1Buf, sampleRate, a1Voice.strength);
+
+  const a2Buf = Array.from({ length: channels }, () => new Float32Array(total));
+  mixAudioClips(a2Buf, sampleRate, audioTrack.exportClips(), audioTrack.a2Gain());
+  const a2Voice = audioTrack.trackVoice("a2");
+  if (a2Voice.enabled && a2Voice.strength > 0) processVoiceIsolation(a2Buf, sampleRate, a2Voice.strength);
+
+  const output = Array.from({ length: channels }, (_, ch) => {
+    const out = new Float32Array(total);
+    for (let i = 0; i < total; i++) out[i] = Math.max(-1, Math.min(1, a1Buf[ch][i] + a2Buf[ch][i]));
+    return out;
+  });
   const ctx = new OfflineAudioContext(channels, total, sampleRate);
   const result = ctx.createBuffer(channels, total, sampleRate);
   for (let ch = 0; ch < channels; ch++) result.copyToChannel(output[ch], ch);

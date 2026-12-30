@@ -1290,3 +1290,10 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
 .curve-tab-g.is-active { border-color: #57d97a; color: #8ff0a8; }
 .curve-tab-b.is-active { border-color: #5aa9ff; color: #96c8ff; }
 .curve-canvas { width: 100%; max-width: 240px; height: auto; aspect-ratio: 220 / 150; border: 1px solid #2e2e34; border-radius: 4px; cursor: crosshair; touch-action: none; display: block; }
+
+/* ---------- Voice isolation (DSP) controls ---------- */
+.mixer-voice { padding: 2px 6px; font-size: 10px; }
+.mixer-voice.is-on { background: #1f5c6b; color: #fff; border-color: #39a0b8; }
+.mixer-track .mixer-voice-range { width: 64px; }
+.mixer-track .mixer-voice-range:disabled { opacity: 0.35; }
+.mixer-dsp-note { font-size: 10px; color: #7a8594; margin-left: auto; }
