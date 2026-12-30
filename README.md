@@ -18,6 +18,9 @@ Interfaz en español e inglés (`ES` / `EN` en la cabecera, o `?lang=en` / `?lan
 - Filtros de brillo, contraste, saturación, tono, temperatura, matiz y viñeta, con preajustes.
 - Fundidos de imagen y transiciones de fundido cruzado, fundido a negro o barrido.
 - Vista previa en canvas y exportación local del resultado.
+- Mejoras de uso: etiquetas y valores en el Inspector, doble clic en un deslizador para restablecerlo, duplicar clips y aviso antes de salir con cambios.
+- Zoom de la línea de tiempo (− / +, deslizador, Ctrl + rueda, Mayús+Z para ajustar) e imán que pega el cabezal a los bordes de los clips (N).
+- Atajos de teclado: Espacio reproduce, ←/→ avanza un fotograma, Mayús+←/→ un segundo, ↑/↓ salta de clip, Inicio/Fin va al principio o al final, B corta, Supr borra, Ctrl+D duplica, Ctrl+Z deshace y Ctrl+Mayús+Z o Ctrl+Y rehace. Pulsa ? para verlos todos.
 
 Todo el procesamiento ocurre en tu dispositivo. Los archivos originales no se modifican.
 

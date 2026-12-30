@@ -127,6 +127,7 @@ test.describe("editor polish", () => {
     await expect(page.locator("h2").first()).toHaveText("Importar vídeo");
     await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
 
+    page.once("dialog", (dialog) => dialog.accept()); // clips are loaded: leaving asks for confirmation
     await page.goto("/?lang=en");
     await loadClip(page, sampleLong);
     let downloaded = false;
@@ -270,5 +271,127 @@ test.describe("editor polish", () => {
     const unhandled = await page.evaluate(() => window.__unhandled || []);
     expect(unhandled).toEqual([]);
     expect(errors).toEqual([]);
+  });
+  test("quality of life: inspector labels, slider values, reset and undo", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    await expect(page.locator("#inspector-empty")).toBeVisible();
+    await expect(page.locator("#timeline-empty")).toBeVisible();
+    await loadClip(page, sampleA);
+    await page.setInputFiles("#file-input", sampleB);
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+    await expect(page.locator("#inspector-empty")).toBeHidden();
+    await expect(page.locator("#timeline-empty")).toBeHidden();
+
+    const controls = page.locator("#clip-inspector .clip-controls");
+    await expect(controls.locator(".ctrl-label")).toHaveText(["Transición", "Entrada", "Salida", "Volumen"]);
+    const speed = page.locator("#clip-inspector label input[type=range]").first();
+    const speedValue = page.locator("#clip-inspector label .slider-value").first();
+    await expect(speedValue).toHaveText("1.00×");
+
+    await speed.focus();
+    await speed.press("End");
+    await expect(speed).not.toHaveValue("1");
+    await expect(speedValue).not.toHaveText("1.00×");
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#clip-inspector label input[type=range]").first()).toHaveValue("1");
+
+    const speedAgain = page.locator("#clip-inspector label input[type=range]").first();
+    await speedAgain.evaluate((el) => {
+      el.value = "2";
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await speedAgain.dblclick();
+    await expect(page.locator("#clip-inspector label input[type=range]").first()).toHaveValue("1");
+    await expect(page.locator("#total-duration")).toHaveText("0:04");
+
+    await page.locator("[data-lang-btn='en']").click();
+    await expect(controls.locator(".ctrl-label")).toHaveText(["Transition", "In", "Out", "Volume"]);
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("quality of life: shortcuts, help overlay, duplicate, zoom and snapping", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleLong);
+    await page.evaluate(() => document.activeElement.blur());
+    const tc = page.locator("#timeline-tc");
+
+    await page.keyboard.press("End");
+    await expect(tc).not.toHaveText("00:00:00:00");
+    const endText = await tc.textContent();
+    await page.keyboard.press("Home");
+    await expect(tc).toHaveText("00:00:00:00");
+    await page.keyboard.press("Shift+ArrowRight");
+    await expect(tc).toHaveText("00:00:01:00");
+    await page.keyboard.press("End");
+    await expect(tc).toHaveText(endText);
+
+    await page.keyboard.press("?");
+    await expect(page.locator("#shortcuts-dialog")).toBeVisible();
+    await page.keyboard.press("b");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+    await page.keyboard.press("Escape");
+    await expect(page.locator("#shortcuts-dialog")).toBeHidden();
+    await page.click("#btn-shortcuts");
+    await expect(page.locator("#shortcuts-dialog")).toBeVisible();
+    await page.locator("#shortcuts-dialog form button").click();
+    await expect(page.locator("#shortcuts-dialog")).toBeHidden();
+
+    await page.locator(".ov-text").count();
+    await page.click("#btn-duplicate");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+    await page.keyboard.press("Control+d");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(3);
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+
+    const canvasWidth = () => page.locator("#track-canvas").evaluate((el) => el.getBoundingClientRect().width);
+    const bodyWidth = await page.locator("#track-body").evaluate((el) => el.clientWidth);
+    expect(await canvasWidth()).toBeLessThanOrEqual(bodyWidth + 1);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("+");
+    await expect.poll(canvasWidth).toBeGreaterThan(bodyWidth * 1.2);
+    await page.keyboard.press("Shift+Z");
+    await expect.poll(canvasWidth).toBeLessThanOrEqual(bodyWidth + 1);
+    await page.click("#btn-zoom-in");
+    await expect.poll(canvasWidth).toBeGreaterThan(bodyWidth * 1.2);
+    await page.click("#btn-zoom-fit");
+    await expect.poll(canvasWidth).toBeLessThanOrEqual(bodyWidth + 1);
+
+    const rows = page.locator("#clip-list .clip-row");
+    const firstLen = parseFloat(await rows.first().getAttribute("data-length"));
+    const dur = parseFloat(await page.locator("#seek").getAttribute("max"));
+    const ruler = await page.locator("#ruler-inner").boundingBox();
+    const x = ruler.x + ruler.width * (firstLen / dur) + 4;
+    await expect(page.locator("#btn-snap")).toHaveAttribute("aria-pressed", "true");
+    await page.mouse.click(x, ruler.y + 8);
+    await expect.poll(async () => parseFloat(await page.locator("#seek").inputValue())).toBeCloseTo(firstLen, 2);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("n");
+    await expect(page.locator("#btn-snap")).toHaveAttribute("aria-pressed", "false");
+    await page.mouse.click(x, ruler.y + 8);
+    await expect.poll(async () => parseFloat(await page.locator("#seek").inputValue())).toBeGreaterThan(firstLen + 0.005);
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors, errors.join("\n")).toEqual([]);
+  });
+
+  test("quality of life: warns before leaving with clips loaded", async ({ page }) => {
+    await page.goto("/?lang=es");
+    const unloadPrevented = () => page.evaluate(() => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    });
+    expect(await unloadPrevented()).toBe(false);
+    await loadClip(page, sampleA);
+    expect(await unloadPrevented()).toBe(true);
   });
 });

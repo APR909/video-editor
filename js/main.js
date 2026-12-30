@@ -61,6 +61,9 @@ const btnUndo = document.getElementById("btn-undo");
 const btnRedo = document.getElementById("btn-redo");
 const btnSplit = document.getElementById("btn-split");
 const btnDeleteClip = document.getElementById("btn-delete-clip");
+const btnDuplicate = document.getElementById("btn-duplicate");
+const inspectorEmptyEl = document.getElementById("inspector-empty");
+const shortcutsDialog = document.getElementById("shortcuts-dialog");
 
 const canvas = document.getElementById("preview-canvas");
 const ctx = canvas.getContext("2d");
@@ -115,6 +118,9 @@ function applyStaticI18n() {
   });
   document.querySelectorAll("[data-i18n-aria]").forEach((node) => {
     node.setAttribute("aria-label", t(node.getAttribute("data-i18n-aria")));
+  });
+  document.querySelectorAll("[data-i18n-title]").forEach((node) => {
+    node.setAttribute("title", t(node.getAttribute("data-i18n-title")));
   });
   document.querySelectorAll("[data-lang-btn]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.langBtn === currentLang));
@@ -494,8 +500,38 @@ function restoreState(snap) {
   updateHistoryButtons();
 }
 
+// Sliders and number fields change the clip on "input", before "change" fires,
+// so the state from before the edit is remembered when the gesture starts.
+let pendingSnapshot = null;
+
+function beginHistoryGesture() {
+  if (!historyLock) pendingSnapshot = snapshotState();
+}
+
+function trackHistoryGesture(el) {
+  // Capture phase: a range input updates its value before pointerdown bubbles.
+  el.addEventListener("pointerdown", beginHistoryGesture, true);
+  el.addEventListener("keydown", beginHistoryGesture, true);
+  el.addEventListener("focus", () => { if (!pendingSnapshot) beginHistoryGesture(); });
+}
+
+function commitHistoryGesture() {
+  const before = pendingSnapshot;
+  pendingSnapshot = null;
+  if (!before) {
+    pushHistory();
+    return;
+  }
+  if (historyLock) return;
+  undoStack.push(before);
+  if (undoStack.length > 80) undoStack.shift();
+  redoStack = [];
+  updateHistoryButtons();
+}
+
 function pushHistory() {
   if (historyLock) return;
+  pendingSnapshot = null;
   undoStack.push(snapshotState());
   if (undoStack.length > 80) undoStack.shift();
   redoStack = [];
@@ -546,6 +582,7 @@ function afterTimelineMutation({ reset = true } = {}) {
     [previewPanel, fxPanel, exportPanel].forEach((p) => p.classList.add("hidden"));
     renderTimeline();
     clipInspectorEl?.classList.add("hidden");
+    inspectorEmptyEl?.classList.remove("hidden");
     return;
   }
   if (reset) resetPlayhead();
@@ -623,7 +660,17 @@ function renderTimeline() {
     trimEnd.setAttribute("aria-label", t("timeline.trimEnd"));
     const ofDur = document.createElement("span");
     ofDur.textContent = t("timeline.of", { time: formatTime(clip.duration) });
-    trim.append(trimStart, arrow, trimEnd, ofDur);
+    const trimStartLabel = document.createElement("span");
+    trimStartLabel.className = "ctrl-label";
+    trimStartLabel.textContent = t("timeline.trimIn");
+    const trimEndLabel = document.createElement("span");
+    trimEndLabel.className = "ctrl-label";
+    trimEndLabel.textContent = t("timeline.trimOut");
+    trim.append(trimStartLabel, trimStart, arrow, trimEndLabel, trimEnd, ofDur);
+    trimStart.title = t("timeline.trimStart");
+    trimEnd.title = t("timeline.trimEnd");
+    trackHistoryGesture(trimStart);
+    trackHistoryGesture(trimEnd);
 
     const audio = document.createElement("div");
     audio.className = "clip-audio";
@@ -646,7 +693,27 @@ function renderTimeline() {
     volume.value = String(clip.volume);
     volume.disabled = clip.muted;
     volume.setAttribute("aria-label", t("timeline.volume"));
-    audio.append(muteBtn, volume);
+    const volumeLabel = document.createElement("span");
+    volumeLabel.className = "ctrl-label";
+    volumeLabel.textContent = t("timeline.volumeLabel");
+    const volumeValue = document.createElement("span");
+    volumeValue.className = "slider-value mono";
+    const showVolume = () => { volumeValue.textContent = Math.round(clip.volume * 100) + "%"; };
+    showVolume();
+    audio.append(muteBtn, volumeLabel, volume, volumeValue);
+    trackHistoryGesture(volume);
+    trackHistoryGesture(muteBtn);
+    volume.title = t("tip.reset");
+    volume.addEventListener("change", () => commitHistoryGesture());
+    volume.addEventListener("dblclick", () => {
+      if (clip.volume === 1) return;
+      beginHistoryGesture();
+      clip.volume = 1;
+      volume.value = "1";
+      showVolume();
+      commitHistoryGesture();
+      applyActiveClipVolume();
+    });
 
     const wave = document.createElement("canvas");
     wave.className = "clip-wave";
@@ -667,6 +734,9 @@ function renderTimeline() {
       transEl.step = "0.1";
       transEl.value = String(clip.transitionOut || 0);
       transEl.setAttribute("aria-label", t("timeline.transition"));
+      const transLabel = document.createElement("span");
+      transLabel.className = "ctrl-label";
+      transLabel.textContent = t("timeline.transitionLabel");
       const transValue = document.createElement("span");
       transValue.className = "trans-value mono";
       transValue.textContent = `${(clip.transitionOut || 0).toFixed(1)}s`;
@@ -680,7 +750,8 @@ function renderTimeline() {
         if (clampTransitionType(clip.transitionType) === value) option.selected = true;
         typeEl.appendChild(option);
       });
-      trans.append(transEl, transValue, typeEl);
+      trans.append(transLabel, transEl, transValue, typeEl);
+      trackHistoryGesture(transEl);
       if (clip.id === selectedClipId) clipControlsEl.appendChild(trans);
       typeEl.addEventListener("change", () => {
         pushHistory();
@@ -688,7 +759,7 @@ function renderTimeline() {
         refreshPreviewIfPaused();
       });
 
-      transEl.addEventListener("change", () => pushHistory());
+      transEl.addEventListener("change", () => commitHistoryGesture());
       transEl.addEventListener("input", (e) => {
         clip.transitionOut = parseFloat(e.target.value) || 0;
         clampAllTransitions(clips);
@@ -738,14 +809,14 @@ function renderTimeline() {
     audioLaneEl?.appendChild(waveClip);
 
     trimStart.addEventListener("change", (e) => {
-      pushHistory();
+      commitHistoryGesture();
       const next = clampTrim(clip.duration, parseFloat(e.target.value) || 0, clip.trimEnd);
       clip.trimStart = Math.min(next.trimStart, clip.trimEnd - 0.1);
       e.target.value = clip.trimStart.toFixed(1);
       afterTimelineMutation();
     });
     trimEnd.addEventListener("change", (e) => {
-      pushHistory();
+      commitHistoryGesture();
       const next = clampTrim(clip.duration, clip.trimStart, parseFloat(e.target.value) || clip.duration);
       clip.trimEnd = Math.max(next.trimEnd, clip.trimStart + 0.1);
       e.target.value = clip.trimEnd.toFixed(1);
@@ -769,13 +840,14 @@ function renderTimeline() {
       afterTimelineMutation();
     });
     muteBtn.addEventListener("click", () => {
-      pushHistory();
+      commitHistoryGesture();
       clip.muted = !clip.muted;
       renderTimeline();
       applyActiveClipVolume();
     });
     volume.addEventListener("input", (e) => {
       clip.volume = parseFloat(e.target.value);
+      showVolume();
       applyActiveClipVolume();
     });
 
@@ -798,6 +870,7 @@ function renderInspector() {
   if (!clipInspectorEl) return;
   const clip = clips.find((item) => item.id === selectedClipId);
   clipInspectorEl.replaceChildren();
+  inspectorEmptyEl?.classList.toggle("hidden", Boolean(clip));
   if (!clip) {
     clipInspectorEl.classList.add("hidden");
     return;
@@ -818,10 +891,23 @@ function renderInspector() {
     ["cropT", "timeline.cropT", 0, 0.45, 0.01, clip.transform.cropT],
     ["cropB", "timeline.cropB", 0, 0.45, 0.01, clip.transform.cropB],
   ];
+  const defaults = { speed: 1, fadeIn: 0, fadeOut: 0, videoFadeIn: 0, videoFadeOut: 0, scale: 1, x: 0, y: 0, cropL: 0, cropR: 0, cropT: 0, cropB: 0 };
+  const formatValue = (key, n) => {
+    if (key === "speed") return n.toFixed(2) + "×";
+    if (key === "scale") return n.toFixed(2);
+    if (key.startsWith("fade") || key.startsWith("videoFade")) return n.toFixed(1) + "s";
+    return Math.round(n * 100) + "%";
+  };
   fields.forEach(([key, label, min, max, step, value]) => {
     const wrap = document.createElement("label");
     const caption = document.createElement("span");
-    caption.textContent = t(label);
+    caption.className = "slider-caption";
+    const captionText = document.createElement("span");
+    captionText.textContent = t(label);
+    const readout = document.createElement("span");
+    readout.className = "slider-value mono";
+    readout.textContent = formatValue(key, Number(value));
+    caption.append(captionText, readout);
     const input = document.createElement("input");
     input.type = "range";
     input.min = String(min);
@@ -829,9 +915,20 @@ function renderInspector() {
     input.step = String(step);
     input.value = String(value);
     input.setAttribute("aria-label", t(label));
-    input.addEventListener("change", () => pushHistory());
+    input.title = t("tip.reset");
+    trackHistoryGesture(input);
+    input.addEventListener("change", () => commitHistoryGesture());
+    input.addEventListener("dblclick", () => {
+      const def = defaults[key];
+      if (parseFloat(input.value) === def) return;
+      beginHistoryGesture();
+      input.value = String(def);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      commitHistoryGesture();
+    });
     input.addEventListener("input", () => {
       const next = parseFloat(input.value);
+      readout.textContent = formatValue(key, Number.isFinite(next) ? next : 0);
       if (key === "speed") clip.speed = clampSpeed(next);
       else if (key === "fadeIn" || key === "fadeOut" || key === "videoFadeIn" || key === "videoFadeOut") clip[key] = Math.max(0, next);
       else clip.transform = clampTransform({ ...clip.transform, [key]: next });
@@ -888,6 +985,21 @@ function rippleDeleteSelected() {
   const index = clips.indexOf(clip);
   clips.splice(index, 1);
   selectedClipId = clips[Math.min(index, clips.length - 1)]?.id ?? null;
+  afterTimelineMutation();
+}
+
+function duplicateSelected() {
+  const index = clips.findIndex((item) => item.id === selectedClipId);
+  if (index < 0) return;
+  const clip = clips[index];
+  pushHistory();
+  const copy = hydrateClip({
+    ...clip,
+    id: nextClipId++,
+    transform: clampTransform({ ...clip.transform }),
+  });
+  clips.splice(index + 1, 0, copy);
+  selectedClipId = copy.id;
   afterTimelineMutation();
 }
 
@@ -1034,16 +1146,38 @@ function applyPreset(name) {
   filterTemperatureEl.value = p.temperature;
   filterTintEl.value = p.tint;
   filterVignetteEl.value = p.vignette;
+  refreshFilterReadouts();
 }
 
 filterPresetEl.addEventListener("change", () => {
   if (filterPresetEl.value !== "custom") applyPreset(filterPresetEl.value);
   refreshPreviewIfPaused();
 });
+const filterDefaults = new Map([filterBrightnessEl, filterContrastEl, filterSaturateEl, filterHueEl, filterTemperatureEl, filterTintEl, filterVignetteEl].map((el) => [el, el.value]));
+const filterReadouts = new Map();
+filterDefaults.forEach((def, el) => {
+  const readout = document.createElement("span");
+  readout.className = "slider-value mono";
+  el.closest("label")?.appendChild(readout);
+  filterReadouts.set(el, readout);
+  el.title = t("tip.reset");
+  el.addEventListener("dblclick", () => {
+    if (el.value === def) return;
+    el.value = def;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+});
+
+function refreshFilterReadouts() {
+  filterReadouts.forEach((readout, el) => { readout.textContent = el.value; });
+}
+refreshFilterReadouts();
+
 [filterBrightnessEl, filterContrastEl, filterSaturateEl, filterHueEl, filterTemperatureEl, filterTintEl, filterVignetteEl].forEach((el) => {
   el.addEventListener("input", () => {
     filterPresetEl.value = "custom";
     refreshPreviewIfPaused();
+    refreshFilterReadouts();
   });
 });
 
@@ -1669,9 +1803,39 @@ btnUndo?.addEventListener("click", undo);
 btnRedo?.addEventListener("click", redo);
 btnSplit?.addEventListener("click", splitAtPlayhead);
 btnDeleteClip?.addEventListener("click", rippleDeleteSelected);
+btnDuplicate?.addEventListener("click", duplicateSelected);
+
+window.addEventListener("beforeunload", (e) => {
+  if (!clips.length) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
+
+function toggleShortcuts(open) {
+  if (!shortcutsDialog) return;
+  if (open ?? !shortcutsDialog.open) shortcutsDialog.showModal();
+  else shortcutsDialog.close();
+}
+document.getElementById("btn-shortcuts")?.addEventListener("click", () => toggleShortcuts(true));
+shortcutsDialog?.addEventListener("click", (e) => {
+  if (e.target === shortcutsDialog) shortcutsDialog.close();
+});
+
+async function seekPlayheadTo(time) {
+  if (!clips.length) return;
+  const next = Math.max(0, Math.min(getTotalDuration(), time));
+  seekEl.value = String(next);
+  timeCurrentEl.textContent = formatTime(next);
+  try {
+    await seekToGlobalTime(next);
+    drawCurrentFrame();
+  } catch (err) {
+    console.error(err);
+  }
+}
 
 document.addEventListener("keydown", (e) => {
-  if (isTypingTarget(e.target)) return;
+  if (isTypingTarget(e.target) || shortcutsDialog?.open) return;
   const mod = e.metaKey || e.ctrlKey;
   if (mod && e.key.toLowerCase() === "z") {
     e.preventDefault();
@@ -1700,13 +1864,33 @@ document.addEventListener("keydown", (e) => {
     rippleDeleteSelected();
     return;
   }
-  if (e.key === "ArrowLeft") {
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
     e.preventDefault();
-    nudgePlayhead(-1 / 30);
+    const step = e.shiftKey ? 1 : 1 / 30;
+    nudgePlayhead(e.key === "ArrowLeft" ? -step : step);
+    return;
   }
-  if (e.key === "ArrowRight") {
+  if (mod && e.key.toLowerCase() === "d") {
     e.preventDefault();
-    nudgePlayhead(1 / 30);
+    duplicateSelected();
+    return;
+  }
+  if (e.key === "Home") {
+    e.preventDefault();
+    seekPlayheadTo(0);
+  } else if (e.key === "End") {
+    e.preventDefault();
+    seekPlayheadTo(getTotalDuration());
+  } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+    e.preventDefault();
+    document.getElementById(e.key === "ArrowUp" ? "btn-prev-clip" : "btn-next-clip")?.click();
+  }
+});
+
+document.addEventListener("keydown", (e) => {
+  if (e.key === "?" && !isTypingTarget(e.target) && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault();
+    toggleShortcuts();
   }
 });
 
