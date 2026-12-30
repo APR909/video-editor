@@ -1300,7 +1300,9 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
 
 /* ---------- Multitrack V1-V4 / A1-A4 ---------- */
 .track-heads { width: 42px; }
-.track-heads-group, .track-lanes-group { display: flex; flex-direction: column; }
+.track-heads-group, .track-lanes-group { display: flex; flex-direction: column; flex: none; }
+.tracks { align-items: flex-start; overflow-y: auto; }
+.track-canvas { height: auto; min-height: 100%; }
 .track-head-vx { height: 42px; gap: 3px; justify-content: space-between; padding: 0 3px; }
 .track-head-a2 { gap: 3px; justify-content: space-between; padding: 0 3px; }
 .track-head-add { width: 15px; height: 15px; padding: 0; border: 1px solid #444; background: #2d2d2d; color: #ddd; border-radius: 2px; font-size: 11px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }

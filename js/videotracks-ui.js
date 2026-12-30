@@ -379,13 +379,13 @@ export function createVideoTracks(api) {
       [t("audio.start"), clip.start, 0, 36000, 0.1, (n) => { clip.start = Math.max(0, n); }, "ov-vid-start"],
       [t("audio.trimStart"), clip.trimStart, 0, dur, 0.1, (n) => { const c = clampOverlayTrim(dur, n, clip.trimEnd); clip.trimStart = c.trimStart; clip.trimEnd = c.trimEnd; }, "ov-vid-trim-start"],
       [t("audio.trimEnd"), clip.trimEnd, 0, dur, 0.1, (n) => { const c = clampOverlayTrim(dur, clip.trimStart, n); clip.trimStart = c.trimStart; clip.trimEnd = c.trimEnd; }, "ov-vid-trim-end"],
-      [t("transform.scale"), clip.transform.scale, 0.2, 2.5, 0.05, (n) => { clip.transform = clampTransform({ ...clip.transform, scale: n }); }, "ov-vid-scale"],
-      [t("transform.x"), clip.transform.x, -0.5, 0.5, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, x: n }); }, "ov-vid-x"],
-      [t("transform.y"), clip.transform.y, -0.5, 0.5, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, y: n }); }, "ov-vid-y"],
-      [t("transform.cropL"), clip.transform.cropL, 0, 0.45, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, cropL: n }); }, "ov-vid-crop-l"],
-      [t("transform.cropR"), clip.transform.cropR, 0, 0.45, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, cropR: n }); }, "ov-vid-crop-r"],
-      [t("transform.cropT"), clip.transform.cropT, 0, 0.45, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, cropT: n }); }, "ov-vid-crop-t"],
-      [t("transform.cropB"), clip.transform.cropB, 0, 0.45, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, cropB: n }); }, "ov-vid-crop-b"],
+      [t("timeline.scale"), clip.transform.scale, 0.2, 2.5, 0.05, (n) => { clip.transform = clampTransform({ ...clip.transform, scale: n }); }, "ov-vid-scale"],
+      [t("timeline.posX"), clip.transform.x, -0.5, 0.5, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, x: n }); }, "ov-vid-x"],
+      [t("timeline.posY"), clip.transform.y, -0.5, 0.5, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, y: n }); }, "ov-vid-y"],
+      [t("timeline.cropL"), clip.transform.cropL, 0, 0.45, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, cropL: n }); }, "ov-vid-crop-l"],
+      [t("timeline.cropR"), clip.transform.cropR, 0, 0.45, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, cropR: n }); }, "ov-vid-crop-r"],
+      [t("timeline.cropT"), clip.transform.cropT, 0, 0.45, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, cropT: n }); }, "ov-vid-crop-t"],
+      [t("timeline.cropB"), clip.transform.cropB, 0, 0.45, 0.02, (n) => { clip.transform = clampTransform({ ...clip.transform, cropB: n }); }, "ov-vid-crop-b"],
     ];
     for (const [labelText, val, min, max, step, apply, id] of fields) {
       inspector.appendChild(numberField(labelText, val, min, max, step, (n) => { apply(n); update(); }, commit, id));
