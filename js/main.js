@@ -19,6 +19,7 @@ import {
 } from "./customfx.js";
 import { STORAGE_KEY, translate } from "./i18n.js";
 import { createAudioTrack } from "./audio-ui.js";
+import { createColorGradeUi } from "./colorgrade-ui.js";
 import { mixAudioClips } from "./audiotrack.js";
 import { isAudioFile } from "./audiotrack.js";
 import { buildAvi, estimateFps, resampleFrames } from "./avi.js";
@@ -37,6 +38,7 @@ let undoStack = [];
 let redoStack = [];
 let historyLock = false;
 let audioTrack = null;
+let colorGradeUi = null;
 
 // Custom library: imported LUTs, luma transitions and effect presets, plus built-in video effects.
 let customLuts = [];        // { id, name, lut }
@@ -174,6 +176,7 @@ function setLang(next, { persist = true, updateUrl = false } = {}) {
   if (overlays.length) renderOverlays();
   renderLibrary();
   audioTrack?.render();
+  colorGradeUi?.render();
   document.querySelectorAll(".field-error[data-key]").forEach((el) => { if (el.dataset.key) el.textContent = t(el.dataset.key); });
   const sel = clips.find((c) => c.id === selectedClipId);
   if (sel) renderClipEffects(sel);
@@ -514,6 +517,7 @@ function snapshotState() {
     nextClipId,
     nextOverlayId,
     audio: audioTrack ? audioTrack.snapshot() : null,
+    colorGrade: colorGradeUi ? colorGradeUi.snapshot() : null,
   };
 }
 
@@ -522,6 +526,7 @@ function restoreState(snap) {
   clips = snap.clips.map((clip) => hydrateClip({ ...clip, transform: clampTransform(clip.transform) }));
   overlays = snap.overlays.map((ov) => ({ ...ov }));
   if (snap.audio && audioTrack) audioTrack.restore(snap.audio);
+  if (colorGradeUi) colorGradeUi.restore(snap.colorGrade || null);
   activeLutId = snap.activeLutId ?? null;
   lutIntensity = snap.lutIntensity ?? 1;
   selectedClipId = snap.selectedClipId;
@@ -1455,6 +1460,7 @@ function activeLut() {
 
 function finishFrame(targetCtx, w, h) {
   applyGradeAndVignette(targetCtx, w, h);
+  colorGradeUi?.applyToCanvas(targetCtx.canvas);
   const lut = activeLut();
   if (lut) applyLutToCanvas(targetCtx.canvas, lut.lut, lutIntensity);
 }
@@ -2601,6 +2607,15 @@ audioTrack = createAudioTrack({
   },
 });
 audioTrack.render();
+
+colorGradeUi = createColorGradeUi({
+  t,
+  pushHistory,
+  beginGesture: beginHistoryGesture,
+  commitGesture: commitHistoryGesture,
+  trackGesture: trackHistoryGesture,
+  onChange: () => refreshPreviewIfPaused(),
+});
 
 /** Mix A1 pieces (already placed one after another) with the A2 clips into one buffer cut at the video end. */
 async function mixExportAudio(pieces, totalDuration, sampleRate, channels) {

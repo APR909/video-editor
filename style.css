@@ -1272,3 +1272,21 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
 .a2-inspector-name { margin: 0; font-size: 11px; color: #ddd; overflow-wrap: anywhere; }
 .audio-inspector .editor-control { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .audio-inspector input[type="number"] { width: 80px; }
+
+/* ---------- color wheels and RGB curves ---------- */
+.color-wheels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+.wheel-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; background: #18181b; border: 1px solid #2b2b30; border-radius: 4px; }
+.wheel-head { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0 2px; }
+.wheel-reset { background: transparent; border: 1px solid #3a3a40; color: #bbb; border-radius: 3px; padding: 0 5px; font-size: 11px; line-height: 1.4; cursor: pointer; }
+.wheel-reset:hover { color: #fff; border-color: #666; }
+.wheel-canvas { width: 72px; height: 72px; cursor: crosshair; touch-action: none; display: block; }
+.wheel-luma { width: 100%; margin: 0; }
+.curve-head { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.curve-head .fx-subtitle { margin: 0; }
+.curve-tabs { display: flex; gap: 4px; margin: 6px 0; }
+.curve-tab { flex: 1; background: #242429; border: 1px solid #36363d; color: #ccc; font-size: 11px; padding: 3px 0; border-radius: 3px; cursor: pointer; }
+.curve-tab.is-active { background: #3b3b44; color: #fff; border-color: #888; }
+.curve-tab-r.is-active { border-color: #ff5c5c; color: #ff8a8a; }
+.curve-tab-g.is-active { border-color: #57d97a; color: #8ff0a8; }
+.curve-tab-b.is-active { border-color: #5aa9ff; color: #96c8ff; }
+.curve-canvas { width: 100%; max-width: 240px; height: auto; aspect-ratio: 220 / 150; border: 1px solid #2e2e34; border-radius: 4px; cursor: crosshair; touch-action: none; display: block; }

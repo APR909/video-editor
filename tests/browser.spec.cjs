@@ -970,4 +970,60 @@ test.describe("editor polish", () => {
 
     expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
   });
+
+  test("color wheels and RGB curves: change paused preview, undo, reset and export", async ({ page }, testInfo) => {
+    test.setTimeout(180000);
+    const errors = attachErrorGuards(page);
+    ensurePatternClip();
+    await page.goto("/?lang=es");
+    await loadClip(page, patternClip);
+    const before = await previewPixels(page);
+
+    // Drag the Gain wheel toward +x (reddish/warm highlights).
+    const wheel = page.locator("[data-wheel-canvas='gain']");
+    await wheel.scrollIntoViewIfNeeded();
+    const wb = await wheel.boundingBox();
+    await page.mouse.move(wb.x + wb.width / 2, wb.y + wb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(wb.x + wb.width - 4, wb.y + wb.height / 2, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeGreaterThan(0.06);
+
+    // Reset the wheel -> back to original.
+    await page.click("[data-wheel-reset='gain']");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeLessThan(0.01);
+
+    // Drag the RGB master curve up in the middle (brighter midtones).
+    const curve = page.locator("#curve-canvas");
+    await curve.scrollIntoViewIfNeeded();
+    const cb = await curve.boundingBox();
+    await page.mouse.move(cb.x + cb.width * 0.5, cb.y + cb.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(cb.x + cb.width * 0.5, cb.y + cb.height * 0.15, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeGreaterThan(0.06);
+
+    // Undo restores original, redo reapplies curve.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeLessThan(0.01);
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeGreaterThan(0.06);
+
+    // Export MP4 and AVI with the curve active and verify both differ from neutral.
+    const gradedMp4 = testInfo.outputPath("graded.mp4");
+    const gradedAvi = testInfo.outputPath("graded.avi");
+    await exportFile(page, "#btn-export", gradedMp4);
+    await exportFile(page, "#btn-export-avi", gradedAvi);
+    await page.click("#btn-curve-reset");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeLessThan(0.01);
+    const plainMp4 = testInfo.outputPath("plain-grade.mp4");
+    await exportFile(page, "#btn-export", plainMp4);
+    expect(pixelDiff(frameStats(plainMp4), frameStats(gradedMp4))).toBeGreaterThan(0.06);
+    expect(pixelDiff(frameStats(plainMp4), frameStats(gradedAvi))).toBeGreaterThan(0.06);
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
 });

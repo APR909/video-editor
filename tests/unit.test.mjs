@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { STRINGS, translate } from "../js/i18n.js";
 import { isAudioFile, audioTrackClipGain, trackGain, clampAudioTrim, mixAudioClips } from "../js/audiotrack.js";
+import { defaultColorGrade, isColorGradeNeutral, evalCurve, buildColorGradeLuts, applyColorGradeLuts } from "../js/colorgrade.js";
 import { buildAvi, estimateFps, resampleFrames } from "../js/avi.js";
 import {
   clampTrim,
@@ -288,6 +289,26 @@ check("A2 clips mix into the output at their timeline position and are cut at th
   const muted = [new Float32Array(sr * 3)];
   mixAudioClips(muted, sr, [{ start: 0, trimStart: 0, trimEnd: 2, volume: 1, fadeIn: 0, fadeOut: 0, buffer }], 0);
   assert.ok(muted[0].every((v) => v === 0));
+});
+
+check("color wheels and curves skip work when neutral and shift channels when edited", () => {
+  const neutral = defaultColorGrade();
+  assert.equal(isColorGradeNeutral(neutral), true);
+  assert.equal(buildColorGradeLuts(neutral), null);
+
+  const warm = defaultColorGrade();
+  warm.wheels.gain = { x: 0.8, y: 0, luma: 0 };
+  const luts = buildColorGradeLuts(warm);
+  assert.ok(luts);
+  const px = new Uint8ClampedArray([128, 128, 128, 255]);
+  applyColorGradeLuts(px, luts);
+  assert.ok(px[0] > px[1] && px[0] > px[2], "red channel should rise on +x gain wheel");
+
+  const curved = defaultColorGrade();
+  curved.curves.master = [{ x: 0, y: 0 }, { x: 0.5, y: 0.8 }, { x: 1, y: 1 }];
+  assert.ok(evalCurve(curved.curves.master, 0.5) > 0.78);
+  const cLuts = buildColorGradeLuts(curved);
+  assert.ok(cLuts.r[128] > 180 && cLuts.g[128] > 180 && cLuts.b[128] > 180);
 });
 
 const failures = results.filter((item) => !item.passed);

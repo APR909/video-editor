@@ -199,6 +199,21 @@
           <p class="field-error hidden" id="lut-error" role="alert"></p>
           <div class="lib-list" id="lut-library"></div>
         </div>
+
+        <h3 class="fx-subtitle" data-i18n="grade.wheels">Ruedas de color</h3>
+        <div id="color-wheels" class="color-wheels"></div>
+
+        <div class="curve-head">
+          <h3 class="fx-subtitle" data-i18n="grade.curves">Curvas</h3>
+          <button type="button" id="btn-curve-reset" class="wheel-reset" data-i18n-title="grade.resetCurve" title="Restablecer curva" data-i18n-aria="grade.resetCurve" aria-label="Restablecer curva">↺</button>
+        </div>
+        <div id="curve-tabs" class="curve-tabs" role="group" data-i18n-aria="grade.curves" aria-label="Curvas">
+          <button type="button" class="curve-tab is-active" data-curve-ch="master" aria-pressed="true">RGB</button>
+          <button type="button" class="curve-tab curve-tab-r" data-curve-ch="r" aria-pressed="false">R</button>
+          <button type="button" class="curve-tab curve-tab-g" data-curve-ch="g" aria-pressed="false">G</button>
+          <button type="button" class="curve-tab curve-tab-b" data-curve-ch="b" aria-pressed="false">B</button>
+        </div>
+        <canvas id="curve-canvas" class="curve-canvas" width="220" height="150" data-i18n-aria="grade.curveCanvas" aria-label="Editor de curvas RGB"></canvas>
       </section>
 
       <section class="inspector-block hidden" id="clip-effects-block">
