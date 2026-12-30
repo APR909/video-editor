@@ -24,6 +24,10 @@ Interfaz en español e inglés (`ES` / `EN` en la cabecera, o `?lang=en` / `?lan
 
 Todo el procesamiento ocurre en tu dispositivo. Los archivos originales no se modifican.
 
+### Exportar en MP4 o AVI
+
+Hay dos botones de exportación, «MP4» y «AVI», en la barra superior, y «Exportar MP4» y «Exportar AVI» en el bloque Exportar del Inspector. Están desactivados mientras la línea de tiempo no tiene clips y se activan en cuanto hay uno (también al deshacer o rehacer). El AVI es un archivo RIFF real con vídeo MJPEG y audio PCM de 16 bits, compatible con VLC y el Reproductor de Windows; incluye lo mismo que el MP4 (efectos, LUT, transiciones, rótulos y audio). Al ser MJPEG, el AVI ocupa bastante más que el MP4. Ambos muestran el progreso y se pueden cancelar.
+
 ## Privacidad
 
 100 % local: el editor no envía vídeo, audio ni metadatos a ningún servidor. Los clips viven en memoria del navegador mientras la pestaña está abierta.

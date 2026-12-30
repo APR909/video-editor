@@ -36,6 +36,10 @@
       <span class="brand-mark">AP</span>
       <span class="brand-name"><span data-i18n="brand.editor">Editor</span> <em data-i18n="brand.ofVideo">de Vídeo</em></span>
     </a>
+    <div class="topbar-export" role="group" data-i18n-aria="export.title" aria-label="Exportar">
+      <button type="button" class="btn-secondary topbar-export-btn" data-export="mp4" disabled>MP4</button>
+      <button type="button" class="btn-secondary topbar-export-btn" data-export="avi" disabled>AVI</button>
+    </div>
     <div class="langs" role="group" data-i18n-aria="lang.aria" aria-label="Idioma">
       <button type="button" data-lang-btn="es" aria-pressed="true">ES</button>
       <button type="button" data-lang-btn="en" aria-pressed="false">EN</button>
@@ -196,12 +200,13 @@
         <div id="clip-effects" class="clip-effects"></div>
       </section>
 
-      <section class="inspector-block hidden" id="export-panel">
+      <section class="inspector-block" id="export-panel">
         <p class="eyebrow mono" data-i18n="export.eyebrow">// exportar</p>
         <h2 data-i18n="export.title">Exportar</h2>
-        <p class="panel-note" data-i18n="export.note">Renderiza la línea de tiempo completa (recortes, texto y filtros incluidos) y descarga un MP4 nuevo. El archivo original nunca se modifica. Los vídeos largos pueden tardar un rato.</p>
+        <p class="panel-note" data-i18n="export.note">Renderiza la línea de tiempo completa (recortes, texto y filtros incluidos) y descarga un MP4 o un AVI nuevo. El archivo original nunca se modifica. Los vídeos largos pueden tardar un rato. El AVI (MJPEG + PCM) ocupa bastante más que el MP4.</p>
         <div class="export-row">
-          <button id="btn-export" class="btn-primary" type="button" data-i18n="export.button">Exportar vídeo (.mp4)</button>
+          <button id="btn-export" class="btn-primary" type="button" data-i18n="export.button" disabled>Exportar MP4</button>
+          <button id="btn-export-avi" class="btn-primary" type="button" data-i18n="export.buttonAvi" disabled>Exportar AVI</button>
           <button id="btn-cancel-export" class="btn-secondary hidden" type="button" data-i18n="export.cancel">Cancelar</button>
           <span id="export-status" class="mono export-status" role="status" aria-live="polite"></span>
         </div>

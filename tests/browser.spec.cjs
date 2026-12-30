@@ -597,4 +597,92 @@ test.describe("editor polish", () => {
     expect(unhandled, unhandled.join("\n")).toEqual([]);
     expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
   });
+
+  test("export buttons: disabled without media, enabled with clips, disabled again after delete and undo", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    const buttons = ["#btn-export", "#btn-export-avi", ".topbar-export-btn[data-export='mp4']", ".topbar-export-btn[data-export='avi']"];
+    for (const sel of buttons) {
+      await expect(page.locator(sel)).toBeVisible();
+      await expect(page.locator(sel)).toBeDisabled();
+    }
+    await expect(page.locator("#export-panel")).toBeVisible();
+
+    await loadClip(page, sampleA);
+    for (const sel of buttons) await expect(page.locator(sel)).toBeEnabled();
+
+    await page.locator("#clip-list .clip-row").first().click();
+    await page.click("#btn-delete-clip");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(0);
+    for (const sel of buttons) await expect(page.locator(sel)).toBeDisabled();
+
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+    for (const sel of buttons) await expect(page.locator(sel)).toBeEnabled();
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(0);
+    for (const sel of buttons) await expect(page.locator(sel)).toBeDisabled();
+
+    await page.locator("[data-lang-btn='en']").click();
+    await expect(page.locator("#btn-export-avi")).toHaveText("Export AVI");
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  test("AVI export: real AVI with MJPEG video and PCM audio, same content as MP4", async ({ page }, testInfo) => {
+    test.setTimeout(180000);
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA);
+    await page.setInputFiles("#file-input", sampleB);
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+    await page.click('#vfx-pool [data-vfx="mirror"]');
+
+    const grab = async (selector, target) => {
+      const downloadPromise = page.waitForEvent("download", { timeout: 90000 });
+      await page.click(selector);
+      const download = await downloadPromise;
+      await fs.promises.copyFile(await download.path(), target);
+      return download.suggestedFilename();
+    };
+    const aviFile = testInfo.outputPath("export.avi");
+    expect(await grab(".topbar-export-btn[data-export='avi']", aviFile)).toMatch(/\.avi$/);
+    await expect(page.locator("#export-status")).toHaveText("¡Listo! Descarga iniciada.");
+    const mp4File = testInfo.outputPath("export.mp4");
+    expect(await grab("#btn-export", mp4File)).toMatch(/\.mp4$/);
+
+    const probe = JSON.parse(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=format_name,duration,size:stream=codec_type,codec_name,width,height,sample_rate,channels", "-of", "json", aviFile]).toString());
+    expect(probe.format.format_name).toBe("avi");
+    const video = probe.streams.find((s) => s.codec_type === "video");
+    const audio = probe.streams.find((s) => s.codec_type === "audio");
+    expect(video.codec_name).toBe("mjpeg");
+    expect(audio.codec_name).toBe("pcm_s16le");
+    expect(Number(audio.channels)).toBeGreaterThan(0);
+    const mp4Duration = Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", mp4File]).toString());
+    expect(Math.abs(Number(probe.format.duration) - mp4Duration)).toBeLessThan(0.2);
+    execFileSync("ffmpeg", ["-v", "error", "-i", aviFile, "-f", "null", "-"], { stdio: "pipe" });
+
+    // Same picture: compare a frame from each export (mirror effect included).
+    const frame = (file) => {
+      const raw = execFileSync("ffmpeg", ["-v", "error", "-ss", "0.5", "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 64 * 1024 * 1024 });
+      return raw;
+    };
+    const a = frame(aviFile);
+    const m = frame(mp4File);
+    expect(a.length).toBe(m.length);
+    let sum = 0;
+    for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - m[i]);
+    expect(sum / a.length).toBeLessThan(12);
+    // Audio is not silent.
+    const pcm = execFileSync("ffmpeg", ["-v", "error", "-i", aviFile, "-map", "0:a", "-f", "s16le", "-"], { maxBuffer: 64 * 1024 * 1024 });
+    let peak = 0;
+    for (let i = 0; i + 1 < pcm.length; i += 2) peak = Math.max(peak, Math.abs(pcm.readInt16LE(i)));
+    expect(peak).toBeGreaterThan(500);
+    console.log("AVI probe", JSON.stringify({ format: probe.format, streams: probe.streams, mp4Duration, mp4Size: fs.statSync(mp4File).size }));
+
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
 });

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { STRINGS, translate } from "../js/i18n.js";
+import { buildAvi, estimateFps, resampleFrames } from "../js/avi.js";
 import {
   clampTrim,
   clampAllTransitions,
@@ -229,6 +230,29 @@ check("luma transition reveals the next clip from dark mask areas first", () => 
   const end = lumaBlend(frame(200), frame(20), mask, 1);
   assert.equal(end.data[0], 20);
   assert.equal(end.data[4], 20);
+});
+
+check("AVI muxer writes a RIFF/AVI container with MJPEG video and PCM audio", () => {
+  const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9, 0x00]); // odd size checks chunk padding
+  const frames = [jpeg, jpeg, jpeg, jpeg];
+  const audio = new Int16Array(2 * 44100 * 4 / 25);
+  const avi = buildAvi({ width: 320, height: 240, fps: 25, frames, audio, sampleRate: 44100, channels: 2 });
+  const text = (at, n) => String.fromCharCode(...avi.subarray(at, at + n));
+  const view = new DataView(avi.buffer);
+  assert.equal(text(0, 4), "RIFF");
+  assert.equal(text(8, 4), "AVI ");
+  assert.equal(view.getUint32(4, true), avi.length - 8);
+  const all = String.fromCharCode(...avi);
+  for (const tag of ["hdrl", "avih", "vids", "MJPG", "auds", "movi", "00dc", "01wb", "idx1"]) assert.ok(all.includes(tag), tag);
+  assert.equal(all.split("00dc").length - 1, 4 + 4); // movi chunks + idx1 entries
+  assert.equal(view.getUint32(32 + 16, true), 4); // avih dwTotalFrames
+});
+
+check("AVI frame helpers estimate fps and resample to constant frame rate", () => {
+  assert.equal(estimateFps([0, 0.04, 0.08, 0.12]), 25);
+  assert.equal(estimateFps([0]), 30);
+  const frames = [{ time: 0, data: "a" }, { time: 0.5, data: "b" }, { time: 1, data: "c" }];
+  assert.deepEqual(resampleFrames(frames, 4, 1.5), ["a", "a", "b", "b", "c", "c"]);
 });
 
 const failures = results.filter((item) => !item.passed);

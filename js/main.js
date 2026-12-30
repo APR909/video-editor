@@ -18,6 +18,7 @@ import {
   applyEffectStack, applyLutToCanvas,
 } from "./customfx.js";
 import { STORAGE_KEY, translate } from "./i18n.js";
+import { buildAvi, estimateFps, resampleFrames } from "./avi.js";
 
 // ============================================================
 // STATE
@@ -103,6 +104,8 @@ const filterTintEl = document.getElementById("filter-tint");
 const filterVignetteEl = document.getElementById("filter-vignette");
 
 const btnExport = document.getElementById("btn-export");
+const btnExportAvi = document.getElementById("btn-export-avi");
+const topbarExportButtons = [...document.querySelectorAll(".topbar-export-btn")];
 const btnCancelExport = document.getElementById("btn-cancel-export");
 const exportStatusEl = document.getElementById("export-status");
 const exportProgressWrap = document.getElementById("export-progress-wrap");
@@ -377,6 +380,7 @@ async function importFiles(files) {
     fxPanel.classList.remove("hidden");
     clipEffectsBlock?.classList.remove("hidden");
     exportPanel.classList.remove("hidden");
+    updateExportButtons();
     clampAllTransitions(clips);
     if (!selectedClipId) selectedClipId = clips[0].id;
     renderTimeline();
@@ -608,8 +612,11 @@ function afterTimelineMutation({ reset = true } = {}) {
   renderTimeline();
   renderInspector();
   updateHistoryButtons();
+  updateExportButtons();
   if (!clips.length) {
-    [previewPanel, fxPanel, exportPanel, clipEffectsBlock].forEach((p) => p?.classList.add("hidden"));
+    [previewPanel, fxPanel, clipEffectsBlock].forEach((p) => p?.classList.add("hidden"));
+    exportStatusEl.textContent = "";
+    exportProgressWrap.classList.add("hidden");
     renderTimeline();
     clipInspectorEl?.classList.add("hidden");
     inspectorEmptyEl?.classList.remove("hidden");
@@ -1678,9 +1685,50 @@ function setExportStatus(key, className) {
   exportStatusEl.textContent = key ? t(key) : "";
 }
 
+function updateExportButtons() {
+  const disabled = !clips.length || Boolean(exportAbort);
+  btnExport.disabled = disabled;
+  if (btnExportAvi) btnExportAvi.disabled = disabled;
+  topbarExportButtons.forEach((btn) => { btn.disabled = disabled; });
+}
+
 function setExportUiRunning(running) {
-  btnExport.disabled = running;
+  updateExportButtons();
   btnCancelExport.classList.toggle("hidden", !running);
+}
+
+function canvasToJpeg(canvas, quality = 0.85) {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(async (blob) => {
+      if (!blob) return reject(new Error("jpeg"));
+      resolve(new Uint8Array(await blob.arrayBuffer()));
+    }, "image/jpeg", quality);
+  });
+}
+
+/** Convert collected audio buffers to interleaved 16-bit PCM at a fixed rate/channel count. */
+async function audioBuffersToPcm(buffers, sampleRate, channels, duration) {
+  const total = Math.max(1, Math.round(duration * sampleRate));
+  const offline = new OfflineAudioContext(channels, total, sampleRate);
+  let at = 0;
+  for (const buf of buffers) {
+    if (at >= total) break;
+    const src = offline.createBufferSource();
+    src.buffer = buf;
+    src.connect(offline.destination);
+    src.start(at / sampleRate);
+    at += buf.length * (sampleRate / buf.sampleRate);
+  }
+  const rendered = await offline.startRendering();
+  const pcm = new Int16Array(total * channels);
+  for (let ch = 0; ch < channels; ch++) {
+    const data = rendered.getChannelData(Math.min(ch, rendered.numberOfChannels - 1));
+    for (let i = 0; i < total; i++) {
+      const v = Math.max(-1, Math.min(1, data[i]));
+      pcm[i * channels + ch] = Math.round(v < 0 ? v * 0x8000 : v * 0x7fff);
+    }
+  }
+  return pcm;
 }
 
 async function silentAudioBuffer(seconds, sampleRate, numberOfChannels) {
@@ -1699,8 +1747,13 @@ btnCancelExport.addEventListener("click", () => {
   exportAbort?.abort();
 });
 
-btnExport.addEventListener("click", async () => {
+btnExport.addEventListener("click", () => startExport("mp4"));
+btnExportAvi?.addEventListener("click", () => startExport("avi"));
+topbarExportButtons.forEach((btn) => btn.addEventListener("click", () => startExport(btn.dataset.export)));
+
+async function startExport(requestedFormat) {
   if (!clips.length || exportAbort) return;
+  const wantAvi = requestedFormat === "avi";
   exportAbort = new AbortController();
   const { signal } = exportAbort;
   setExportUiRunning(true);
@@ -1723,15 +1776,20 @@ btnExport.addEventListener("click", async () => {
     exportCanvas.height = outHeight;
     const exportCtx = exportCanvas.getContext("2d");
 
-    const output = new Output({ format: outputFormat, target: new BufferTarget() });
+    const output = wantAvi ? null : new Output({ format: outputFormat, target: new BufferTarget() });
     outputRef = output;
 
-    const videoSource = new CanvasSource(exportCanvas, { codec: videoCodec, quality: new Quality("high") });
-    output.addVideoTrack(videoSource);
+    let videoSource = null;
+    if (output) {
+      videoSource = new CanvasSource(exportCanvas, { codec: videoCodec, quality: new Quality("high") });
+      output.addVideoTrack(videoSource);
+    }
+    const aviFrames = [];
+    const aviAudio = [];
 
     let audioSource = null;
     let targetSampleRate = 44100, targetChannels = 2;
-    if (audioCodec) {
+    if (wantAvi || audioCodec) {
       for (const clip of clips) {
         throwIfAborted(signal);
         const track = await clip.input.getPrimaryAudioTrack();
@@ -1741,11 +1799,14 @@ btnExport.addEventListener("click", async () => {
           break;
         }
       }
-      audioSource = new AudioBufferSource({ codec: audioCodec, quality: new Quality("high") });
-      output.addAudioTrack(audioSource);
+      if (!wantAvi) {
+        audioSource = new AudioBufferSource({ codec: audioCodec, quality: new Quality("high") });
+        output.addAudioTrack(audioSource);
+      }
     }
+    const collectAudio = wantAvi || Boolean(audioSource);
 
-    await output.start();
+    if (output) await output.start();
     throwIfAborted(signal);
 
     const totalDuration = getTotalDuration();
@@ -1831,7 +1892,8 @@ btnExport.addEventListener("click", async () => {
             drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);
 
             const outTimestamp = globalStart + Math.max(0, (sample.timestamp - normalStart) / speed);
-            await videoSource.add(outTimestamp, Math.max(1 / 120, (sample.duration || 1 / 30) / speed));
+            if (wantAvi) aviFrames.push({ time: outTimestamp, data: await canvasToJpeg(exportCanvas) });
+            else await videoSource.add(outTimestamp, Math.max(1 / 120, (sample.duration || 1 / 30) / speed));
 
             processedDuration = Math.max(processedDuration, outTimestamp);
             setExportProgress(totalDuration ? processedDuration / totalDuration : 0);
@@ -1896,14 +1958,15 @@ btnExport.addEventListener("click", async () => {
           drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);
 
           const outTimestamp = blendStart + frac * transOut;
-          await videoSource.add(outTimestamp, 1 / fps);
+          if (wantAvi) aviFrames.push({ time: outTimestamp, data: await canvasToJpeg(exportCanvas) });
+          else await videoSource.add(outTimestamp, 1 / fps);
 
           processedDuration = Math.max(processedDuration, outTimestamp);
           setExportProgress(totalDuration ? processedDuration / totalDuration : 0);
         }
       }
 
-      if (audioSource) {
+      if (collectAudio) {
         const audioTrack = await clip.input.getPrimaryAudioTrack();
         const audioDecodable = audioTrack && (await audioTrack.canDecode());
         const audioStart = clip.trimStart + transIn * speed;
@@ -1914,14 +1977,18 @@ btnExport.addEventListener("click", async () => {
             try {
               throwIfAborted(signal);
               const buf = applyClipAudioGain(sample.toAudioBuffer(), clip, sample.timestamp);
-              await audioSource.add(await retimeAudioBuffer(buf, speed));
+              const retimed = await retimeAudioBuffer(buf, speed);
+              if (wantAvi) aviAudio.push(retimed);
+              else await audioSource.add(retimed);
             } finally {
               sample.close();
             }
           }
         } else if (audioLen > 0) {
           throwIfAborted(signal);
-          await audioSource.add(await silentAudioBuffer(audioLen, targetSampleRate, targetChannels));
+          const silence = await silentAudioBuffer(audioLen, targetSampleRate, targetChannels);
+          if (wantAvi) aviAudio.push(silence);
+          else await audioSource.add(silence);
         }
       }
 
@@ -1930,16 +1997,29 @@ btnExport.addEventListener("click", async () => {
     }
 
     throwIfAborted(signal);
-    await output.finalize();
-    outputRef = null;
-    throwIfAborted(signal);
-
-    const buffer = output.target.buffer;
-    const blob = new Blob([buffer], { type: outputFormat.mimeType });
+    let blob;
+    let extension;
+    if (wantAvi) {
+      if (!aviFrames.length) throw new Error("no frames");
+      aviFrames.sort((a, b) => a.time - b.time);
+      const fps = estimateFps(aviFrames.map((f) => f.time));
+      const frames = resampleFrames(aviFrames, fps, totalDuration);
+      const pcm = await audioBuffersToPcm(aviAudio, targetSampleRate, targetChannels, frames.length / fps);
+      throwIfAborted(signal);
+      const avi = buildAvi({ width: outWidth, height: outHeight, fps, frames, audio: pcm, sampleRate: targetSampleRate, channels: targetChannels });
+      blob = new Blob([avi], { type: "video/x-msvideo" });
+      extension = "avi";
+    } else {
+      await output.finalize();
+      outputRef = null;
+      throwIfAborted(signal);
+      blob = new Blob([output.target.buffer], { type: outputFormat.mimeType });
+      extension = useMp4 ? "mp4" : "webm";
+    }
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${t("export.filename")}.${useMp4 ? "mp4" : "webm"}`;
+    a.download = `${t("export.filename")}.${extension}`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -1959,7 +2039,7 @@ btnExport.addEventListener("click", async () => {
     exportAbort = null;
     setExportUiRunning(false);
   }
-});
+}
 
 btnUndo?.addEventListener("click", undo);
 btnRedo?.addEventListener("click", redo);
