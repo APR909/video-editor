@@ -1,3 +1,4 @@
+import { defaultOverlayTransform, overlayClipLength, clampOverlayTrim, overlayTimelineDuration, activeOverlaysAt } from "../js/videotracks.js";
 import { processVoiceIsolation, voiceFilterParams } from "../js/voice.js";
 import assert from "node:assert/strict";
 import { STRINGS, translate } from "../js/i18n.js";
@@ -340,6 +341,24 @@ check("voice isolation DSP cuts low rumble and high hiss while preserving speech
   assert.ok(rms(voice) > voiceBefore * 0.85, "1 kHz speech band should remain strong");
   assert.ok(rms(quietNoise) < quietBefore * 0.45, "quiet noise floor should be gated");
   assert.equal(voiceFilterParams(false, 1).active, false);
+});
+
+
+check("overlay video track helpers order V2-V4 bottom-to-top and extend timeline duration", () => {
+  const tf = defaultOverlayTransform();
+  assert.equal(tf.scale, 0.5);
+  const ovs = [
+    { id: 1, track: 4, start: 1, trimStart: 0, trimEnd: 3 },
+    { id: 2, track: 2, start: 0.5, trimStart: 0, trimEnd: 2.5 },
+    { id: 3, track: 3, start: 1.5, trimStart: 0.5, trimEnd: 4.5 },
+  ];
+  assert.equal(overlayClipLength(ovs[2]), 4);
+  assert.equal(overlayTimelineDuration(ovs, 4), 5.5);
+  assert.equal(overlayTimelineDuration(ovs, 2), 3);
+  const at2 = activeOverlaysAt(ovs, 2, 4);
+  assert.deepEqual(at2.map((x) => x.clip.track), [2, 3, 4]);
+  assert.equal(at2[1].localTime, 1);
+  assert.deepEqual(clampOverlayTrim(5, 4.98, 2), { trimStart: 4.95, trimEnd: 5 });
 });
 
 const failures = results.filter((item) => !item.passed);

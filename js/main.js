@@ -19,6 +19,7 @@ import {
 } from "./customfx.js";
 import { STORAGE_KEY, translate } from "./i18n.js";
 import { createAudioTrack } from "./audio-ui.js";
+import { createVideoTracks } from "./videotracks-ui.js";
 import { createColorGradeUi } from "./colorgrade-ui.js";
 import { mixAudioClips } from "./audiotrack.js";
 import { processVoiceIsolation, syncMediaVoiceFilter } from "./voice.js";
@@ -39,6 +40,7 @@ let undoStack = [];
 let redoStack = [];
 let historyLock = false;
 let audioTrack = null;
+let videoTracks = null;
 let colorGradeUi = null;
 
 // Custom library: imported LUTs, luma transitions and effect presets, plus built-in video effects.
@@ -177,6 +179,7 @@ function setLang(next, { persist = true, updateUrl = false } = {}) {
   if (overlays.length) renderOverlays();
   renderLibrary();
   audioTrack?.render();
+  videoTracks?.render();
   colorGradeUi?.render();
   document.querySelectorAll(".field-error[data-key]").forEach((el) => { if (el.dataset.key) el.textContent = t(el.dataset.key); });
   const sel = clips.find((c) => c.id === selectedClipId);
@@ -518,6 +521,7 @@ function snapshotState() {
     nextClipId,
     nextOverlayId,
     audio: audioTrack ? audioTrack.snapshot() : null,
+    videoTracks: videoTracks ? videoTracks.snapshot() : null,
     colorGrade: colorGradeUi ? colorGradeUi.snapshot() : null,
   };
 }
@@ -527,6 +531,7 @@ function restoreState(snap) {
   clips = snap.clips.map((clip) => hydrateClip({ ...clip, transform: clampTransform(clip.transform) }));
   overlays = snap.overlays.map((ov) => ({ ...ov }));
   if (snap.audio && audioTrack) audioTrack.restore(snap.audio);
+  if (snap.videoTracks && videoTracks) videoTracks.restore(snap.videoTracks);
   if (colorGradeUi) colorGradeUi.restore(snap.colorGrade || null);
   activeLutId = snap.activeLutId ?? null;
   lutIntensity = snap.lutIntensity ?? 1;
@@ -534,7 +539,7 @@ function restoreState(snap) {
   nextClipId = snap.nextClipId;
   nextOverlayId = snap.nextOverlayId;
   historyLock = false;
-  if (clips.length) {
+  if (clips.length || videoTracks?.hasClips()) {
     timelinePanel.classList.remove("hidden");
     previewPanel.classList.remove("hidden");
     fxPanel.classList.remove("hidden");
@@ -606,13 +611,21 @@ function selectedClip() {
   return clips.find((clip) => clip.id === selectedClipId) || clips[activeClipIndex] || clips[0] || null;
 }
 
-function getTotalDuration() {
+function getV1Duration() {
   let total = 0;
   clips.forEach((c, i) => {
     total += clipLength(c);
     if (i < clips.length - 1) total -= (c.transitionOut || 0);
   });
   return Math.max(0, total);
+}
+
+function getTotalDuration() {
+  return Math.max(getV1Duration(), videoTracks ? videoTracks.maxDuration() : 0);
+}
+
+function hasAnyVideo() {
+  return clips.length > 0 || Boolean(videoTracks?.hasClips());
 }
 
 function afterTimelineMutation({ reset = true } = {}) {
@@ -627,7 +640,8 @@ function afterTimelineMutation({ reset = true } = {}) {
   updateHistoryButtons();
   updateExportButtons();
   audioTrack?.render();
-  if (!clips.length) {
+  videoTracks?.render();
+  if (!hasAnyVideo()) {
     [previewPanel, fxPanel, clipEffectsBlock].forEach((p) => p?.classList.add("hidden"));
     exportStatusEl.textContent = "";
     exportProgressWrap.classList.add("hidden");
@@ -1043,6 +1057,7 @@ function splitAtPlayhead() {
 }
 
 function rippleDeleteSelected() {
+  if (videoTracks?.deleteSelected()) return;
   if (audioTrack.deleteSelected()) return;
   const clip = clips.find((item) => item.id === selectedClipId);
   if (!clip) return;
@@ -1348,6 +1363,7 @@ function applyActiveClipVolume() {
 function resetPlayhead() {
   isPlaying = false;
   audioTrack?.pauseAll();
+  videoTracks?.pauseAll();
   activeClipIndex = -1;
   iconPlay.classList.remove("hidden");
   iconPause.classList.add("hidden");
@@ -1378,16 +1394,18 @@ async function loadClipInto(media, clip) {
 
 async function seekToGlobalTime(time) {
   const { index, localTime } = globalTimeToClip(time);
-  if (index === -1) return;
-  if (index !== activeClipIndex) {
-    activeClipIndex = index;
-    await loadClipInto(sourceVideo, clips[index]);
-    applyActiveClipVolume();
-    transitionPrepared = false;
-    preloadedForClip = -1;
-    sourceVideoB.pause();
+  if (index !== -1) {
+    if (index !== activeClipIndex) {
+      activeClipIndex = index;
+      await loadClipInto(sourceVideo, clips[index]);
+      applyActiveClipVolume();
+      transitionPrepared = false;
+      preloadedForClip = -1;
+      sourceVideoB.pause();
+    }
+    await seekMedia(sourceVideo, localTime);
   }
-  await seekMedia(sourceVideo, localTime);
+  await videoTracks?.seekTo(time);
   audioTrack?.syncPlayback(time, isPlaying);
 }
 
@@ -1563,14 +1581,17 @@ function drawCurrentFrame() {
     }
   } else {
     if (transitionPrepared) { sourceVideoB.pause(); transitionPrepared = false; }
-    if (sourceVideo.readyState >= 2) {
+    const v1Dur = getV1Duration();
+    const curGlobal = clip ? sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime) : (parseFloat(seekEl.value) || 0);
+    if (clip && sourceVideo.readyState >= 2 && curGlobal <= v1Dur + 0.05) {
       drawVideoLetterboxed(sourceVideo, w, h, videoFadeAlpha(clip, sourceVideo.currentTime), clip);
     }
   }
 
+  const globalTime = clip ? sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime) : (parseFloat(seekEl.value) || 0);
+  videoTracks?.drawOnContext(ctx, w, h, globalTime);
   ctx.restore();
   finishFrame(ctx, w, h);
-  const globalTime = sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime);
   applyActiveClipVolume();
   drawOverlaysAt(globalTime);
 }
@@ -1582,6 +1603,7 @@ btnPlay.addEventListener("click", async () => {
     sourceVideo.pause();
     sourceVideoB.pause();
     audioTrack.pauseAll();
+    videoTracks?.pauseAll();
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
     btnPlay.setAttribute("aria-label", t("preview.play"));
@@ -1622,6 +1644,7 @@ function playLoop() {
   }
   drawCurrentFrame();
   audioTrack.syncPlayback(globalTime, true);
+  videoTracks?.syncPlayback(globalTime, true);
   rafId = requestAnimationFrame(playLoop);
 }
 
@@ -1724,7 +1747,7 @@ function setExportStatus(key, className) {
 }
 
 function updateExportButtons() {
-  const disabled = !clips.length || Boolean(exportAbort);
+  const disabled = !hasAnyVideo() || Boolean(exportAbort);
   btnExport.disabled = disabled;
   if (btnExportAvi) btnExportAvi.disabled = disabled;
   topbarExportButtons.forEach((btn) => { btn.disabled = disabled; });
@@ -1790,7 +1813,7 @@ btnExportAvi?.addEventListener("click", () => startExport("avi"));
 topbarExportButtons.forEach((btn) => btn.addEventListener("click", () => startExport(btn.dataset.export)));
 
 async function startExport(requestedFormat) {
-  if (!clips.length || exportAbort) return;
+  if (!hasAnyVideo() || exportAbort) return;
   const wantAvi = requestedFormat === "avi";
   exportAbort = new AbortController();
   const { signal } = exportAbort;
@@ -1807,8 +1830,9 @@ async function startExport(requestedFormat) {
     const audioCodec = await getFirstEncodableAudioCodec(outputFormat.getSupportedAudioCodecs());
     throwIfAborted(signal);
 
-    const outWidth = clips[0].width;
-    const outHeight = clips[0].height;
+    const firstDim = clips[0] || videoTracks?.firstDimensions() || { width: 1280, height: 720 };
+    const outWidth = firstDim.width;
+    const outHeight = firstDim.height;
     const exportCanvas = document.createElement("canvas");
     exportCanvas.width = outWidth;
     exportCanvas.height = outHeight;
@@ -1854,6 +1878,8 @@ async function startExport(requestedFormat) {
     throwIfAborted(signal);
 
     const totalDuration = getTotalDuration();
+    const v1Duration = getV1Duration();
+    const overlaySinks = videoTracks ? await videoTracks.prepareExportSinks(outWidth) : new Map();
     let processedDuration = 0;
 
     function drawCanvasLetterboxed(srcCanvas, w, h, alpha, clip, time = 0) {
@@ -1929,10 +1955,11 @@ async function startExport(requestedFormat) {
                 outWidth, outHeight, videoFadeAlpha(clip, sample.timestamp), clip.transform
               );
             }
+            const globalTime = globalStart + Math.max(0, (sample.timestamp - normalStart) / speed);
+            if (videoTracks) await videoTracks.drawExportOverlays(exportCtx, outWidth, outHeight, globalTime, overlaySinks);
             exportCtx.restore();
             finishFrame(exportCtx, outWidth, outHeight);
 
-            const globalTime = globalStart + Math.max(0, (sample.timestamp - normalStart) / speed);
             drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);
 
             const outTimestamp = globalStart + Math.max(0, (sample.timestamp - normalStart) / speed);
@@ -1995,10 +2022,11 @@ async function startExport(requestedFormat) {
             drawCanvasLetterboxed(thisCanvas, outWidth, outHeight, 1 - frac, clip, blendTime);
             drawCanvasLetterboxed(nextCanvas, outWidth, outHeight, frac, nextClip, blendTime);
           }
+          const globalTime = blendStart + frac * transOut;
+          if (videoTracks) await videoTracks.drawExportOverlays(exportCtx, outWidth, outHeight, globalTime, overlaySinks);
           exportCtx.restore();
           finishFrame(exportCtx, outWidth, outHeight);
 
-          const globalTime = blendStart + frac * transOut;
           drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);
 
           const outTimestamp = blendStart + frac * transOut;
@@ -2036,6 +2064,28 @@ async function startExport(requestedFormat) {
 
       processedDuration = globalStart + Math.max(0, (normalEnd - normalStart) / speed) + transOut;
       setExportProgress(totalDuration ? processedDuration / totalDuration : 0);
+    }
+
+    if (videoTracks && totalDuration > v1Duration + 0.02) {
+      const tailFps = 20;
+      const tailLen = totalDuration - v1Duration;
+      const tailSteps = Math.max(1, Math.round(tailLen * tailFps));
+      for (let s = 0; s <= tailSteps; s++) {
+        throwIfAborted(signal);
+        const outTimestamp = v1Duration + (s / tailSteps) * tailLen;
+        exportCtx.save();
+        exportCtx.filter = getCanvasFilter();
+        exportCtx.fillStyle = "#000";
+        exportCtx.fillRect(0, 0, outWidth, outHeight);
+        await videoTracks.drawExportOverlays(exportCtx, outWidth, outHeight, outTimestamp, overlaySinks);
+        exportCtx.restore();
+        finishFrame(exportCtx, outWidth, outHeight);
+        drawOverlaysOnContext(exportCtx, outWidth, outHeight, outTimestamp);
+        if (wantAvi) aviFrames.push({ time: outTimestamp, data: await canvasToJpeg(exportCanvas) });
+        else await videoSource.add(outTimestamp, 1 / tailFps);
+        processedDuration = Math.max(processedDuration, outTimestamp);
+        setExportProgress(totalDuration ? processedDuration / totalDuration : 0);
+      }
     }
 
     if (collectAudio) {
@@ -2597,11 +2647,13 @@ audioTrack = createAudioTrack({
   beginGesture: beginHistoryGesture,
   commitGesture: commitHistoryGesture,
   trackGesture: trackHistoryGesture,
-  videoDuration: () => (clips.length ? getTotalDuration() : 0),
+  videoDuration: () => (hasAnyVideo() ? getTotalDuration() : 0),
   playhead: () => currentPlayheadTime(),
   isPlaying: () => isPlaying,
   applyVideoVolume: () => applyActiveClipVolume(),
   onSelectAudio: () => {
+    videoTracks?.clearSelection();
+    videoTracks?.render();
     renderInspector();
   },
   refresh: () => {
@@ -2610,6 +2662,62 @@ audioTrack = createAudioTrack({
   },
 });
 audioTrack.render();
+
+videoTracks = createVideoTracks({
+  t,
+  pushHistory,
+  beginGesture: beginHistoryGesture,
+  commitGesture: commitHistoryGesture,
+  totalDuration: () => getTotalDuration(),
+  drawTransformed: drawSourceTransformed,
+  seekMedia,
+  createCanvasSink: (track, width) => new CanvasSink(track, { width }),
+  probeVideoFile: async (file) => {
+    try {
+      const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
+      const videoTrack = await input.getPrimaryVideoTrack();
+      if (!videoTrack) return null;
+      const duration = await input.computeDuration();
+      const width = await videoTrack.getDisplayWidth();
+      const height = await videoTrack.getDisplayHeight();
+      const objectUrl = URL.createObjectURL(file);
+      return { mediaId: nextMediaId++, input, videoTrack, duration, width, height, objectUrl };
+    } catch (err) {
+      console.error(err);
+      showFileError("import.mediaError");
+      return null;
+    }
+  },
+  onSelectOverlay: () => {
+    audioTrack?.clearSelection();
+    audioTrack?.render();
+    renderInspector();
+  },
+  refreshPreview: () => {
+    const cur = parseFloat(seekEl.value) || 0;
+    videoTracks.seekTo(cur).then(() => drawCurrentFrame()).catch(() => {});
+  },
+  refresh: () => {
+    if (hasAnyVideo()) {
+      timelinePanel.classList.remove("hidden");
+      previewPanel.classList.remove("hidden");
+      fxPanel.classList.remove("hidden");
+      exportPanel.classList.remove("hidden");
+      if (!clips.length) {
+        const d = videoTracks.firstDimensions();
+        if (d) { canvas.width = d.width; canvas.height = d.height; }
+      }
+    }
+    updateTotalDuration();
+    updateExportButtons();
+    audioTrack?.render();
+    videoTracks?.render();
+    document.dispatchEvent(new Event("timeline-layout"));
+    const cur = parseFloat(seekEl.value) || 0;
+    videoTracks.seekTo(cur).then(() => drawCurrentFrame()).catch(() => {});
+  },
+});
+videoTracks.render();
 
 colorGradeUi = createColorGradeUi({
   t,
@@ -2647,14 +2755,21 @@ async function mixExportAudio(pieces, totalDuration, sampleRate, channels) {
   const a1Voice = audioTrack.trackVoice("a1");
   if (a1Voice.enabled && a1Voice.strength > 0) processVoiceIsolation(a1Buf, sampleRate, a1Voice.strength);
 
-  const a2Buf = Array.from({ length: channels }, () => new Float32Array(total));
-  mixAudioClips(a2Buf, sampleRate, audioTrack.exportClips(), audioTrack.a2Gain());
-  const a2Voice = audioTrack.trackVoice("a2");
-  if (a2Voice.enabled && a2Voice.strength > 0) processVoiceIsolation(a2Buf, sampleRate, a2Voice.strength);
+  const extraTracks = audioTrack.exportTracks ? audioTrack.exportTracks() : [];
+  const extraBufs = extraTracks.map((tr) => {
+    const buf = Array.from({ length: channels }, () => new Float32Array(total));
+    mixAudioClips(buf, sampleRate, tr.clips, tr.gain);
+    if (tr.voice?.enabled && tr.voice.strength > 0) processVoiceIsolation(buf, sampleRate, tr.voice.strength);
+    return buf;
+  });
 
   const output = Array.from({ length: channels }, (_, ch) => {
     const out = new Float32Array(total);
-    for (let i = 0; i < total; i++) out[i] = Math.max(-1, Math.min(1, a1Buf[ch][i] + a2Buf[ch][i]));
+    for (let i = 0; i < total; i++) {
+      let sum = a1Buf[ch][i];
+      for (const eb of extraBufs) sum += eb[ch][i];
+      out[i] = Math.max(-1, Math.min(1, sum));
+    }
     return out;
   });
   const ctx = new OfflineAudioContext(channels, total, sampleRate);

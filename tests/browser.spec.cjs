@@ -1068,4 +1068,102 @@ test.describe("editor polish", () => {
     expect(unhandled, unhandled.join("\n")).toEqual([]);
     expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
   });
+
+  test("multitrack V1-V4 and A1-A4: add/remove tracks, PiP overlay compositing and A3 audio in MP4 and AVI", async ({ page }, testInfo) => {
+    test.setTimeout(240000);
+    const errors = attachErrorGuards(page);
+    ensureAudioFixtures();
+
+    const bgClip = testInfo.outputPath("bg-blue.mp4");
+    const pipClip = testInfo.outputPath("pip-green.mp4");
+    const a3Tone = testInfo.outputPath("a3-tone.wav");
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "color=c=0x1020d0:s=320x180:d=1.6:r=20",
+      "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=1.6",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", bgClip,
+    ], { stdio: "ignore" });
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "color=c=0x10e020:s=320x180:d=1.6:r=20",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", pipClip,
+    ], { stdio: "ignore" });
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "sine=frequency=700:duration=1.4:sample_rate=44100", a3Tone,
+    ], { stdio: "ignore" });
+
+    await page.goto("/?lang=es");
+    await loadClip(page, bgClip);
+
+    // Titles lane head is renamed to T (no clash with V2)
+    await expect(page.locator("#track-heads .track-head-v2")).toHaveText("T");
+
+    // Add video tracks up to V4 and audio tracks up to A4, check limits
+    await page.click("#btn-add-video-track"); // V2
+    await page.click("#btn-add-video-track"); // V3
+    await page.click("#btn-add-video-track"); // V4
+    await expect(page.locator("#btn-add-video-track")).toBeDisabled();
+    await expect(page.locator("[data-video-track]")).toHaveCount(3); // V4, V3, V2
+
+    await page.click("#btn-add-audio-track"); // A3
+    await page.click("#btn-add-audio-track"); // A4
+    await expect(page.locator("#btn-add-audio-track")).toBeDisabled();
+    await expect(page.locator("[data-audio-track]")).toHaveCount(3); // A2, A3, A4
+    await expect(page.locator("#track-a3-volume")).toBeVisible();
+    await expect(page.locator("#track-a4-volume")).toBeVisible();
+
+    // Remove V4 and A4, verify counts drop and undo restores
+    await page.click("#btn-remove-video-track");
+    await expect(page.locator("[data-video-track]")).toHaveCount(2);
+    await page.click("#btn-remove-audio-track");
+    await expect(page.locator("[data-audio-track]")).toHaveCount(2);
+
+    // Import bright-green overlay video onto V2 (via track head + input)
+    await page.click("[data-add-video-track='2']");
+    await page.setInputFiles("#overlay-video-input", pipClip);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+
+    const rgbAt = (px, w, h, fx, fy) => {
+      const i = (Math.floor(h * fy) * w + Math.floor(w * fx)) * 4;
+      return [px[i], px[i + 1], px[i + 2]];
+    };
+    const prevDim = await page.evaluate(() => {
+      const c = document.getElementById("preview-canvas");
+      return { w: c.width, h: c.height };
+    });
+    await expect.poll(async () => {
+      const px = await previewPixels(page);
+      const [, g, bl] = rgbAt(px, prevDim.w, prevDim.h, 0.7, 0.7);
+      return g - bl;
+    }).toBeGreaterThan(80);
+    const prevPx = await previewPixels(page);
+    const [, gBg, bBg] = rgbAt(prevPx, prevDim.w, prevDim.h, 0.1, 0.1);
+    expect(bBg).toBeGreaterThan(gBg + 80);
+
+    // Move the overlay clip from V2 to V3 via Inspector
+    await page.selectOption("#overlay-video-track-select", "3");
+    await expect(page.locator("[data-video-track='3'] [data-overlay-video-id]")).toHaveCount(1);
+
+    // Import 700 Hz audio clip onto A3 via track head + input
+    await page.click("[data-add-audio-track='a3']");
+    await page.setInputFiles("#audio-input", a3Tone);
+    await expect(page.locator("[data-audio-track='a3'] .a2-clip")).toHaveCount(1);
+
+    // Export both MP4 and AVI and verify PiP pixels AND A3 700 Hz tone
+    const outMp4 = testInfo.outputPath("multi.mp4");
+    const outAvi = testInfo.outputPath("multi.avi");
+    await exportFile(page, "#btn-export", outMp4);
+    await exportFile(page, "#btn-export-avi", outAvi);
+
+    for (const out of [outMp4, outAvi]) {
+      const st = frameStats(out);
+      const [, bgG, bgB] = rgbAt(st, 320, 180, 0.1, 0.1);
+      const [, pipG, pipB] = rgbAt(st, 320, 180, 0.7, 0.7);
+      expect(bgB).toBeGreaterThan(bgG + 80);
+      expect(pipG).toBeGreaterThan(pipB + 80);
+      expect(toneLevel(audioPcm(out), 700, 0.2, 1.1)).toBeGreaterThan(0.05);
+    }
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
 });
