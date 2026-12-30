@@ -1246,3 +1246,9 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
 .clip-effect-line { display: flex; align-items: center; gap: 6px; }
 .clip-effect-line input[type="range"] { flex: 1; accent-color: #e23b3b; }
 #clip-effects .panel-note { margin: 0; font-size: 11px; }
+
+/* ---------- export format buttons ---------- */
+.topbar-export { display: flex; gap: 6px; flex-shrink: 0; }
+.topbar-export-btn { padding: 4px 10px; font-size: 12px; }
+.topbar-export-btn:disabled, #btn-export-avi:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+.export-row .btn-primary { flex: 0 1 auto; }
