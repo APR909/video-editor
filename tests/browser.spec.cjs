@@ -394,4 +394,207 @@ test.describe("editor polish", () => {
     await loadClip(page, sampleA);
     expect(await unloadPrevented()).toBe(true);
   });
+  const patternClip = path.join(fixturesDir, "pattern.mp4");
+  function ensurePatternClip() {
+    if (fs.existsSync(patternClip)) return;
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=20:duration=2",
+      "-f", "lavfi", "-i", "sine=f=440:d=2", "-shortest",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", patternClip,
+    ], { stdio: "ignore" });
+  }
+
+  function previewPixels(page) {
+    return page.evaluate(() => {
+      const c = document.getElementById("preview-canvas");
+      return Array.from(c.getContext("2d").getImageData(0, 0, c.width, c.height).data);
+    });
+  }
+
+  function pixelDiff(a, b) {
+    let changed = 0;
+    for (let i = 0; i < a.length; i += 4) {
+      if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 24) changed++;
+    }
+    return changed / (a.length / 4);
+  }
+
+  function frameStats(file) {
+    const raw = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 64 * 1024 * 1024 });
+    const px = [];
+    for (let i = 0; i < raw.length; i += 3) px.push(raw[i], raw[i + 1], raw[i + 2], 255);
+    return px;
+  }
+
+  async function exportTo(page, target) {
+    const downloadPromise = page.waitForEvent("download", { timeout: 60000 });
+    await page.click("#btn-export");
+    const download = await downloadPromise;
+    await fs.promises.copyFile(await download.path(), target);
+  }
+
+  test("custom LUT: import, apply, undo, reject bad files, persist and export", async ({ page }, testInfo) => {
+    const errors = attachErrorGuards(page);
+    ensurePatternClip();
+    await page.goto("/?lang=es");
+    await loadClip(page, patternClip);
+    const before = await previewPixels(page);
+
+    await page.setInputFiles("#lut-input", path.join(__dirname, "..", "samples", "negativo.cube"));
+    await expect(page.locator("#lut-select option")).toHaveCount(2);
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeGreaterThan(0.5);
+    const withLut = await previewPixels(page);
+
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeLessThan(0.01);
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(async () => pixelDiff(withLut, await previewPixels(page))).toBeLessThan(0.01);
+
+    await page.setInputFiles("#lut-input", { name: "roto.cube", mimeType: "text/plain", buffer: Buffer.from("LUT_3D_SIZE 2\n0 0 0\n") });
+    await expect(page.locator("#lut-error")).toBeVisible();
+    await expect(page.locator("#lut-error")).toContainText("no coincide");
+    await page.setInputFiles("#lut-input", { name: "nota.txt", mimeType: "text/plain", buffer: Buffer.from("LUT_3D_SIZE 2") });
+    await expect(page.locator("#lut-error")).toContainText(".cube");
+    await expect(page.locator("#lut-select option")).toHaveCount(2);
+
+    const exported = testInfo.outputPath("lut-export.mp4");
+    await exportTo(page, exported);
+    const plain = testInfo.outputPath("plain-export.mp4");
+    await page.locator("#lut-select").selectOption("");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeLessThan(0.01);
+    await exportTo(page, plain);
+    expect(pixelDiff(frameStats(plain), frameStats(exported))).toBeGreaterThan(0.5);
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.reload();
+    await expect(page.locator("#custom-luts .lib-apply")).toHaveText(["Negativo"]);
+    await page.locator("#custom-luts .lib-remove").click();
+    await expect(page.locator("#custom-luts .lib-apply")).toHaveCount(0);
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  test("video effects: built-in and imported effects change the clip, undo, and export", async ({ page }, testInfo) => {
+    test.setTimeout(240000); // 7 effects x apply/remove + 2 exports
+    const errors = attachErrorGuards(page);
+    ensurePatternClip();
+    await page.goto("/?lang=es");
+    await loadClip(page, patternClip);
+    const before = await previewPixels(page);
+    await expect(page.locator("#vfx-pool .fx-item")).toHaveCount(7);
+
+    for (const type of ["blur", "vignette", "grain", "pixelate", "chroma", "mirror", "sharpen"]) {
+      await page.click(`#vfx-pool [data-vfx="${type}"]`);
+      await expect(page.locator("#clip-effects .clip-effect")).toHaveCount(1);
+      await expect.poll(async () => pixelDiff(before, await previewPixels(page)), type).toBeGreaterThan(0.02);
+      await page.locator("#clip-effects .lib-remove").click();
+      await expect(page.locator("#clip-effects .clip-effect")).toHaveCount(0);
+      await expect.poll(async () => pixelDiff(before, await previewPixels(page)), type).toBeLessThan(0.01);
+    }
+
+    await page.click('#vfx-pool [data-vfx="pixelate"]');
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeGreaterThan(0.02);
+    const pixelated = await previewPixels(page);
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeLessThan(0.01);
+
+    await page.setInputFiles("#effect-input", path.join(__dirname, "..", "samples", "efecto-grano.json"));
+    await expect(page.locator("#custom-effects .lib-apply")).toHaveText(["Grano fuerte"]);
+    await page.click("#custom-effects .lib-apply");
+    await expect(page.locator("#clip-effects .clip-effect")).toHaveCount(1);
+    await expect(page.locator("#clip-effects .clip-effect")).toContainText("Grano fuerte");
+    await page.setInputFiles("#effect-input", { name: "malo.json", mimeType: "application/json", buffer: Buffer.from('{"format":"video-editor-effect","name":"x","type":"evil"}') });
+    await expect(page.locator("#effect-error")).toContainText("desconocido");
+
+    await page.locator("#clip-effects .lib-remove").click();
+    await page.click('#vfx-pool [data-vfx="pixelate"]');
+    await expect.poll(async () => pixelDiff(pixelated, await previewPixels(page))).toBeLessThan(0.01);
+    const exported = testInfo.outputPath("fx-export.mp4");
+    await exportTo(page, exported);
+    await page.locator("#clip-effects .lib-remove").click();
+    const plain = testInfo.outputPath("fx-plain.mp4");
+    await exportTo(page, plain);
+    expect(pixelDiff(frameStats(plain), frameStats(exported))).toBeGreaterThan(0.02);
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  test("custom luma transition: import PNG mask, apply it and see it mid-transition", async ({ page }, testInfo) => {
+    const errors = attachErrorGuards(page);
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA);
+    await page.setInputFiles("#file-input", sampleB);
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+
+    await page.setInputFiles("#transition-input", { name: "falsa.png", mimeType: "image/png", buffer: Buffer.from("esto no es un png") });
+    await expect(page.locator("#transition-error")).toBeVisible();
+    await expect(page.locator("#custom-transitions .lib-apply")).toHaveCount(0);
+
+    await page.setInputFiles("#transition-input", path.join(__dirname, "..", "samples", "barrido-horizontal.png"));
+    await expect(page.locator("#custom-transitions .lib-apply")).toHaveText(["barrido-horizontal"]);
+    await page.locator("#clip-list .clip-row").first().click();
+    await page.click("#custom-transitions .lib-apply");
+    const type = page.locator(".clip-trans-type").first();
+    await expect(type.locator("option:checked")).toHaveText("barrido-horizontal");
+    await expect(page.locator(".clip-trans").first()).not.toHaveValue("0");
+
+    // Seek into the middle of the transition (last 0.5 s of a 4 s timeline).
+    await page.locator("#seek").evaluate((el) => {
+      const first = parseFloat(document.querySelector("#clip-list .clip-row").dataset.length);
+      el.value = String(first - 0.25);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      el.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await page.waitForTimeout(600);
+    const columns = await page.evaluate(() => {
+      const c = document.getElementById("preview-canvas");
+      const ctx = c.getContext("2d");
+      const y = Math.floor(c.height / 2);
+      const at = (fx) => Array.from(ctx.getImageData(Math.floor(c.width * fx), y, 1, 1).data.slice(0, 3));
+      return { left: at(0.2), right: at(0.8) };
+    });
+    // Left side (dark mask) already shows the blue clip, right side still shows red.
+    expect(columns.left[2]).toBeGreaterThan(columns.left[0] + 60);
+    expect(columns.right[0]).toBeGreaterThan(columns.right[2] + 60);
+
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await expect(page.locator(".clip-trans-type").first().locator("option:checked")).toHaveText("Fundido cruzado");
+    await page.keyboard.press("Control+Shift+z");
+    await expect(type.locator("option:checked")).toHaveText("barrido-horizontal");
+
+    // The exported video must contain the luma wipe in the overlap, unlike a cross dissolve.
+    const frameAt = (file) => {
+      const raw = execFileSync("ffmpeg", ["-v", "error", "-ss", "1.75", "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 64 * 1024 * 1024 });
+      return { width: 0, raw };
+    };
+    const lumaExport = testInfo.outputPath("luma-export.mp4");
+    await exportTo(page, lumaExport);
+    await type.selectOption("dissolve");
+    await expect(type.locator("option:checked")).toHaveText("Fundido cruzado");
+    const dissolveExport = testInfo.outputPath("dissolve-export.mp4");
+    await exportTo(page, dissolveExport);
+    const probe = (file) => execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width", "-of", "csv=p=0", file]).toString().trim();
+    const cols = (file) => {
+      const { raw } = frameAt(file);
+      const w = Number(probe(file));
+      const y = 20;
+      const at = (fx) => { const i = (y * w + Math.floor(w * fx)) * 3; return [raw[i], raw[i + 1], raw[i + 2]]; };
+      return { left: at(0.2), right: at(0.8) };
+    };
+    const lumaCols = cols(lumaExport);
+    const dissolveCols = cols(dissolveExport);
+    expect(lumaCols.left[2]).toBeGreaterThan(lumaCols.left[0] + 60);
+    expect(lumaCols.right[0]).toBeGreaterThan(lumaCols.right[2] + 60);
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
 });

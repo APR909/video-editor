@@ -70,3 +70,24 @@ npm run test:browser
 El código de este proyecto se publica bajo licencia [MIT](LICENSE).
 
 Mediabunny, en `js/vendor/mediabunny.min.mjs`, es obra de Vanilagy y colaboradores y se distribuye bajo la [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/). El aviso de copyright y la licencia se conservan en `js/vendor/`.
+
+## Filtros, transiciones y efectos propios
+
+- **Filtros propios (.cube):** en el Inspector, dentro de Filtro de color, o en el panel Efectos, pulsa «+ Importar filtro .cube». Se admiten LUT 3D (`LUT_3D_SIZE`, hasta 129) y 1D (`LUT_1D_SIZE`), el formato que exportan DaVinci Resolve, Premiere y otras herramientas. La LUT se aplica a toda la línea de tiempo, con intensidad regulable, y se ve en la vista previa y en el vídeo exportado. Ejemplo: `samples/negativo.cube`.
+- **Transiciones propias (.png):** en el panel Efectos, bajo Transiciones, pulsa «+ Importar transición (.png)». Es una imagen en escala de grises, como las máscaras luma de Kdenlive, Shotcut y MLT: las zonas oscuras muestran antes el clip siguiente. Al pulsarla se aplica al clip seleccionado (si no es el último) y también aparece en el desplegable de transición del Inspector. Ejemplo: `samples/barrido-horizontal.png`.
+- **Efectos de vídeo:** el panel Efectos tiene un grupo propio con desenfoque, viñeta, grano de película, pixelado, aberración cromática, espejo y enfoque. Se añaden al clip seleccionado y se ajustan o quitan en el Inspector, en «Efectos de vídeo».
+- **Efectos propios (.json):** no hay un formato estándar de efectos entre editores, así que se usa un JSON propio que solo elige uno de los efectos incluidos y su intensidad. Nunca se ejecuta código del archivo. Ejemplo `samples/efecto-grano.json`:
+
+```json
+{
+  "format": "video-editor-effect",
+  "version": 1,
+  "name": "Grano fuerte",
+  "type": "grain",
+  "intensity": 0.8
+}
+```
+
+`type` puede ser `blur`, `vignette`, `grain`, `pixelate`, `chroma`, `mirror` o `sharpen`; `intensity` va de 0 a 1.
+
+Los elementos importados se guardan en el navegador (IndexedDB) y se pueden quitar con ×. Los archivos no válidos o demasiado grandes (LUT hasta 8 MB, PNG hasta 6 MB, JSON hasta 16 KB) muestran un error y no se añaden. Aplicar una LUT, un efecto o una transición se puede deshacer.

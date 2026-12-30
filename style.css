@@ -1214,3 +1214,35 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
 }
 .shortcuts-hint { margin: 12px 0; color: #9a9a9a; font-size: 11px; }
 .shortcuts-dialog form { display: flex; justify-content: flex-end; margin: 0; }
+
+/* ---------- custom LUTs, luma transitions and video effects ---------- */
+.lib-add { display: block; margin: 4px 0 2px; }
+.lib-list, #custom-transitions, #custom-luts, #custom-effects { display: flex; flex-direction: column; gap: 3px; }
+.lib-row { display: flex; gap: 3px; align-items: stretch; }
+.lib-row .lib-apply { flex: 1; text-align: left; }
+.lib-row .lib-apply.is-active, .lib-apply.is-active { border-color: #d0a24a; color: #fff; }
+.lib-remove {
+  flex: none;
+  width: 22px;
+  border: 1px solid #444;
+  border-radius: 2px;
+  background: #2a2a2a;
+  color: #ccc;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+}
+.lib-remove:hover { color: #fff; border-color: #888; }
+.lut-controls { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.lut-controls .btn-text { align-self: flex-start; }
+.lut-controls select {
+  border-radius: 2px;
+  background: #1a1a1a;
+  color: #e6e6e6;
+  border: 1px solid #444;
+}
+.clip-effects { display: flex; flex-direction: column; gap: 6px; }
+.clip-effect { font-size: 11px; color: #bdbdbd; }
+.clip-effect-line { display: flex; align-items: center; gap: 6px; }
+.clip-effect-line input[type="range"] { flex: 1; accent-color: #e23b3b; }
+#clip-effects .panel-note { margin: 0; font-size: 11px; }

@@ -175,6 +175,25 @@
             <input id="filter-vignette" type="range" min="0" max="80" value="0" step="1">
           </label>
         </div>
+        <div class="lut-controls" id="lut-controls">
+          <label class="editor-control">
+            <span data-i18n="lut.label">LUT (.cube)</span>
+            <select id="lut-select"><option value="" data-i18n="lut.none">Ninguna</option></select>
+          </label>
+          <label class="editor-control" id="lut-intensity-row">
+            <span class="slider-caption"><span data-i18n="lut.intensity">Intensidad de la LUT</span><span class="slider-value mono" id="lut-intensity-value">100%</span></span>
+            <input id="lut-intensity" type="range" min="0" max="1" step="0.05" value="1">
+          </label>
+          <button type="button" class="btn-text" id="btn-import-lut" data-i18n="lut.import">+ Importar filtro .cube</button>
+          <input type="file" id="lut-input" accept=".cube,text/plain" hidden>
+          <p class="field-error hidden" id="lut-error" role="alert"></p>
+          <div class="lib-list" id="lut-library"></div>
+        </div>
+      </section>
+
+      <section class="inspector-block hidden" id="clip-effects-block">
+        <h3 class="fx-subtitle" data-i18n="vfx.title">Efectos de vídeo</h3>
+        <div id="clip-effects" class="clip-effects"></div>
       </section>
 
       <section class="inspector-block hidden" id="export-panel">
@@ -205,6 +224,10 @@
         <button type="button" class="fx-item" data-effect="fadeblack" data-i18n="timeline.fadeblack">Fundido a negro</button>
         <button type="button" class="fx-item" data-effect="wipe" data-i18n="timeline.wipe">Barrido</button>
       </div>
+      <div class="fx-lib" id="custom-transitions"></div>
+      <button type="button" class="btn-text lib-add" id="btn-import-transition" data-i18n="trans.import">+ Importar transición (.png)</button>
+      <input type="file" id="transition-input" accept=".png,image/png" hidden>
+      <p class="field-error hidden" id="transition-error" role="alert"></p>
       <p class="fx-group" data-i18n="fx.filter">Filtro de color</p>
       <div class="fx-lib">
         <button type="button" class="fx-item" data-effect="warm" data-i18n="fx.presetWarm">Cálido</button>
@@ -212,6 +235,14 @@
         <button type="button" class="fx-item" data-effect="bw" data-i18n="fx.presetBw">Blanco y negro</button>
         <button type="button" class="fx-item" data-effect="none" data-i18n="fx.presetNone">Ninguno</button>
       </div>
+      <div class="fx-lib" id="custom-luts"></div>
+      <button type="button" class="btn-text lib-add" id="btn-import-lut-pool" data-i18n="lut.import">+ Importar filtro .cube</button>
+      <p class="fx-group" data-i18n="vfx.title">Efectos de vídeo</p>
+      <div class="fx-lib" id="vfx-pool"></div>
+      <div class="fx-lib" id="custom-effects"></div>
+      <button type="button" class="btn-text lib-add" id="btn-import-effect" data-i18n="vfx.import">+ Importar efecto (.json)</button>
+      <input type="file" id="effect-input" accept=".json,application/json" hidden>
+      <p class="field-error hidden" id="effect-error" role="alert"></p>
       <p class="fx-group" data-i18n="fx.overlays">Rótulos de texto</p>
       <div class="fx-lib">
         <button type="button" class="fx-item" data-effect="title" data-i18n="fx.addOverlay">+ Añadir rótulo</button>
