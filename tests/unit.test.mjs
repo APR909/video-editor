@@ -20,6 +20,7 @@ import {
   peaksFromSamples,
   clampOverlaySize,
 } from "../js/logic.js";
+import { parseCube, applyLut, parseEffectPreset, lumaFromPixels, lumaBlend, FormatError } from "../js/customfx.js";
 
 const results = [];
 function check(name, fn) {
@@ -162,6 +163,72 @@ check("Spanish and English dictionaries share the same keys", () => {
   assert.equal(translate("es", "export.cancelled"), "Exportación cancelada");
   assert.equal(translate("en", "export.cancelled"), "Export cancelled");
   assert.equal(translate("en", "import.readError", { name: "clip.mp4" }), 'Could not read "clip.mp4". Try another file.');
+});
+
+function identityCube(n = 2) {
+  const lines = [`LUT_3D_SIZE ${n}`];
+  for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) {
+    lines.push(`${r / (n - 1)} ${g / (n - 1)} ${b / (n - 1)}`);
+  }
+  return lines.join("\n");
+}
+
+check("cube parser reads 3D and 1D LUTs and rejects malformed files", () => {
+  const lut = parseCube("# comment\nTITLE \"Hola\"\n" + identityCube(2));
+  assert.equal(lut.kind, "3d");
+  assert.equal(lut.size, 2);
+  assert.equal(lut.title, "Hola");
+  assert.equal(lut.data.length, 24);
+  const oneD = parseCube("LUT_1D_SIZE 3\n0 0 0\n0.5 0.5 0.5\n1 1 1\n");
+  assert.equal(oneD.kind, "1d");
+  const code = (text) => { try { parseCube(text); return "ok"; } catch (e) { return e instanceof FormatError ? e.code : "other"; } };
+  assert.equal(code(""), "cube.empty");
+  assert.equal(code("0 0 0"), "cube.noSize");
+  assert.equal(code("LUT_3D_SIZE 2\n0 0 0"), "cube.badCount");
+  assert.equal(code("LUT_3D_SIZE 2\n" + "0 0 0\n".repeat(7) + "a b c"), "cube.unknownKeyword");
+  assert.equal(code("LUT_3D_SIZE 500\n"), "cube.badSize");
+  assert.equal(code("LUT_3D_SIZE 2\nLUT_1D_SIZE 2\n"), "cube.badSize");
+});
+
+check("identity LUT keeps pixels, invert LUT flips them, intensity mixes", () => {
+  const px = () => new Uint8ClampedArray([10, 120, 250, 255, 0, 0, 0, 255]);
+  const id = px();
+  applyLut(id, parseCube(identityCube(2)), 1);
+  assert.deepEqual([...id], [10, 120, 250, 255, 0, 0, 0, 255]);
+  const invertLines = ["LUT_3D_SIZE 2"];
+  for (let b = 0; b < 2; b++) for (let g = 0; g < 2; g++) for (let r = 0; r < 2; r++) invertLines.push(`${1 - r} ${1 - g} ${1 - b}`);
+  const inv = px();
+  applyLut(inv, parseCube(invertLines.join("\n")), 1);
+  assert.deepEqual([...inv], [245, 135, 5, 255, 255, 255, 255, 255]);
+  const half = px();
+  applyLut(half, parseCube(invertLines.join("\n")), 0.5);
+  assert.equal(half[0], Math.round(10 + (245 - 10) * 0.5));
+  assert.equal(half[3], 255);
+});
+
+check("effect preset JSON is validated and never treated as code", () => {
+  assert.deepEqual(parseEffectPreset('{"format":"video-editor-effect","name":"Grano","type":"grain","intensity":0.8}'), { name: "Grano", type: "grain", intensity: 0.8 });
+  const code = (text) => { try { parseEffectPreset(text); return "ok"; } catch (e) { return e.code; } };
+  assert.equal(code("not json"), "effect.badJson");
+  assert.equal(code('{"name":"x","type":"blur"}'), "effect.badFormat");
+  assert.equal(code('{"format":"video-editor-effect","name":"x","type":"eval"}'), "effect.badType");
+  assert.equal(code('{"format":"video-editor-effect","type":"blur"}'), "effect.noName");
+  assert.equal(code('{"format":"video-editor-effect","name":"x","type":"blur","intensity":"abc"}'), "effect.badIntensity");
+  assert.equal(parseEffectPreset('{"format":"video-editor-effect","name":"x","type":"blur","intensity":4}').intensity, 1);
+});
+
+check("luma transition reveals the next clip from dark mask areas first", () => {
+  const mask = { width: 2, height: 1, luma: lumaFromPixels(new Uint8ClampedArray([0, 0, 0, 255, 255, 255, 255, 255])) };
+  assert.ok(mask.luma[0] < 0.01 && mask.luma[1] > 0.99);
+  const frame = (v) => ({ width: 2, height: 1, data: new Uint8ClampedArray([v, v, v, 255, v, v, v, 255]) });
+  const start = lumaBlend(frame(200), frame(20), mask, 0);
+  assert.equal(start.data[0], 200);
+  const mid = lumaBlend(frame(200), frame(20), mask, 0.5);
+  assert.ok(mid.data[0] < 60, "dark half should already show next clip");
+  assert.ok(mid.data[4] > 160, "bright half should still show current clip");
+  const end = lumaBlend(frame(200), frame(20), mask, 1);
+  assert.equal(end.data[0], 20);
+  assert.equal(end.data[4], 20);
 });
 
 const failures = results.filter((item) => !item.passed);

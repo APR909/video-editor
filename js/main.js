@@ -12,6 +12,11 @@ import {
   videoFadeAlpha, clampTransitionType, clampHue, clampGradeShift,
   peaksFromSamples, clampOverlaySize,
 } from "./logic.js";
+import {
+  MAX_CUBE_BYTES, MAX_MASK_BYTES, MAX_EFFECT_BYTES, EFFECT_TYPES, FormatError,
+  parseCube, parseEffectPreset, clampIntensity, lumaFromPixels, lumaBlend,
+  applyEffectStack, applyLutToCanvas,
+} from "./customfx.js";
 import { STORAGE_KEY, translate } from "./i18n.js";
 
 // ============================================================
@@ -27,6 +32,14 @@ let selectedClipId = null;
 let undoStack = [];
 let redoStack = [];
 let historyLock = false;
+
+// Custom library: imported LUTs, luma transitions and effect presets, plus built-in video effects.
+let customLuts = [];        // { id, name, lut }
+let customTransitions = []; // { id, name, width, height, luma, blob }
+let customEffects = [];     // { id, name, type, intensity }
+let activeLutId = null;
+let lutIntensity = 1;
+let nextLibraryId = 1;
 
 let activeClipIndex = -1;
 let isPlaying = false;
@@ -152,6 +165,10 @@ function setLang(next, { persist = true, updateUrl = false } = {}) {
     renderInspector();
   }
   if (overlays.length) renderOverlays();
+  renderLibrary();
+  document.querySelectorAll(".field-error[data-key]").forEach((el) => { if (el.dataset.key) el.textContent = t(el.dataset.key); });
+  const sel = clips.find((c) => c.id === selectedClipId);
+  if (sel) renderClipEffects(sel);
 }
 
 function showFileError(key, vars) {
@@ -358,6 +375,7 @@ async function importFiles(files) {
     timelinePanel.classList.remove("hidden");
     previewPanel.classList.remove("hidden");
     fxPanel.classList.remove("hidden");
+    clipEffectsBlock?.classList.remove("hidden");
     exportPanel.classList.remove("hidden");
     clampAllTransitions(clips);
     if (!selectedClipId) selectedClipId = clips[0].id;
@@ -453,7 +471,12 @@ function makeClip(media, trimStart, trimEnd) {
     fadeIn: 0, fadeOut: 0,
     videoFadeIn: 0, videoFadeOut: 0,
     transform: defaultTransform(),
+    effects: [],
   });
+}
+
+function copyEffects(effects) {
+  return Array.isArray(effects) ? effects.map((fx) => ({ ...fx })) : [];
 }
 
 function snapshotState() {
@@ -473,7 +496,10 @@ function snapshotState() {
       videoFadeIn: clip.videoFadeIn || 0,
       videoFadeOut: clip.videoFadeOut || 0,
       transform: clampTransform(clip.transform),
+      effects: copyEffects(clip.effects),
     })),
+    activeLutId,
+    lutIntensity,
     overlays: overlays.map((ov) => ({ ...ov })),
     selectedClipId,
     nextClipId,
@@ -485,6 +511,8 @@ function restoreState(snap) {
   historyLock = true;
   clips = snap.clips.map((clip) => hydrateClip({ ...clip, transform: clampTransform(clip.transform) }));
   overlays = snap.overlays.map((ov) => ({ ...ov }));
+  activeLutId = snap.activeLutId ?? null;
+  lutIntensity = snap.lutIntensity ?? 1;
   selectedClipId = snap.selectedClipId;
   nextClipId = snap.nextClipId;
   nextOverlayId = snap.nextOverlayId;
@@ -493,10 +521,12 @@ function restoreState(snap) {
     timelinePanel.classList.remove("hidden");
     previewPanel.classList.remove("hidden");
     fxPanel.classList.remove("hidden");
+    clipEffectsBlock?.classList.remove("hidden");
     exportPanel.classList.remove("hidden");
   }
   afterTimelineMutation();
   renderOverlays();
+  renderLibrary();
   updateHistoryButtons();
 }
 
@@ -579,7 +609,7 @@ function afterTimelineMutation({ reset = true } = {}) {
   renderInspector();
   updateHistoryButtons();
   if (!clips.length) {
-    [previewPanel, fxPanel, exportPanel].forEach((p) => p.classList.add("hidden"));
+    [previewPanel, fxPanel, exportPanel, clipEffectsBlock].forEach((p) => p?.classList.add("hidden"));
     renderTimeline();
     clipInspectorEl?.classList.add("hidden");
     inspectorEmptyEl?.classList.remove("hidden");
@@ -743,11 +773,17 @@ function renderTimeline() {
       const typeEl = document.createElement("select");
       typeEl.className = "clip-trans-type";
       typeEl.setAttribute("aria-label", t("timeline.transitionType"));
-      [["dissolve", "timeline.dissolve"], ["fadeblack", "timeline.fadeblack"], ["wipe", "timeline.wipe"]].forEach(([value, key]) => {
+      const typeOptions = [["dissolve", t("timeline.dissolve")], ["fadeblack", t("timeline.fadeblack")], ["wipe", t("timeline.wipe")]];
+      customTransitions.forEach((item) => typeOptions.push(["luma:" + item.id, item.name]));
+      const currentType = clampTransitionType(clip.transitionType);
+      if (currentType.startsWith("luma:") && !typeOptions.some(([value]) => value === currentType)) {
+        typeOptions.push([currentType, t("trans.missing")]);
+      }
+      typeOptions.forEach(([value, label]) => {
         const option = document.createElement("option");
         option.value = value;
-        option.textContent = t(key);
-        if (clampTransitionType(clip.transitionType) === value) option.selected = true;
+        option.textContent = label;
+        if (currentType === value) option.selected = true;
         typeEl.appendChild(option);
       });
       trans.append(transLabel, transEl, transValue, typeEl);
@@ -954,6 +990,7 @@ function renderInspector() {
     if (speedField) speedField.after(clipControlsEl);
     else clipInspectorEl.appendChild(clipControlsEl);
   }
+  renderClipEffects(clip);
 }
 
 function currentPlayheadTime() {
@@ -972,6 +1009,8 @@ function splitAtPlayhead() {
   nextClipId++;
   const left = hydrateClip(split.left);
   const right = hydrateClip(split.right);
+  left.effects = copyEffects(clip.effects);
+  right.effects = copyEffects(clip.effects);
   clips.splice(index, 1, left, right);
   selectedClipId = right.id;
   afterTimelineMutation({ reset: false });
@@ -997,6 +1036,7 @@ function duplicateSelected() {
     ...clip,
     id: nextClipId++,
     transform: clampTransform({ ...clip.transform }),
+    effects: copyEffects(clip.effects),
   });
   clips.splice(index + 1, 0, copy);
   selectedClipId = copy.id;
@@ -1208,6 +1248,15 @@ function applyGradeAndVignette(targetCtx, w, h) {
   }
 }
 
+function drawWipeLayer(targetCtx, layer, w, h, progress) {
+  targetCtx.save();
+  targetCtx.beginPath();
+  targetCtx.rect(0, 0, w * Math.max(0, Math.min(1, progress)), h);
+  targetCtx.clip();
+  targetCtx.drawImage(layer, 0, 0);
+  targetCtx.restore();
+}
+
 function drawWipe(targetCtx, source, sw, sh, w, h, progress, clip) {
   targetCtx.save();
   targetCtx.beginPath();
@@ -1222,9 +1271,11 @@ function drawWipe(targetCtx, source, sw, sh, w, h, progress, clip) {
 // (clip index, local time within that clip's source file)
 // ============================================================
 function globalTimeToClip(t) {
-  for (let i = clips.length - 1; i >= 0; i--) {
+  // Walk forward so a time inside a transition overlap maps to the outgoing clip,
+  // which is the one that draws the transition.
+  for (let i = 0; i < clips.length; i++) {
     const start = clipGlobalStart(i);
-    if (t >= start || i === 0) {
+    if (t < start + clipLength(clips[i]) - 1e-6 || i === clips.length - 1) {
       const len = clipLength(clips[i]);
       const local = clips[i].trimStart + Math.max(0, Math.min(len, t - start)) * clipSpeed(clips[i]);
       return { index: i, localTime: local, clipGlobalStart: start };
@@ -1329,10 +1380,81 @@ function drawSourceTransformed(targetCtx, source, sw, sh, w, h, alpha, transform
   targetCtx.globalAlpha = 1;
 }
 
+const layerCanvases = new Map();
+function layerCanvas(name, w, h) {
+  let c = layerCanvases.get(name);
+  if (!c) {
+    c = document.createElement("canvas");
+    layerCanvases.set(name, c);
+  }
+  if (c.width !== w || c.height !== h) {
+    c.width = w;
+    c.height = h;
+  }
+  return c;
+}
+
+/** Draw one clip (transform + its effect stack) on an opaque black layer and return it. */
+function renderClipLayer(name, source, sw, sh, w, h, clip, time) {
+  const layer = layerCanvas(name, w, h);
+  const lctx = layer.getContext("2d");
+  lctx.save();
+  lctx.filter = "none";
+  lctx.globalAlpha = 1;
+  lctx.fillStyle = "#000";
+  lctx.fillRect(0, 0, w, h);
+  if (source) drawSourceTransformed(lctx, source, sw, sh, w, h, 1, clip?.transform);
+  lctx.restore();
+  applyEffectStack(layer, clip?.effects, time);
+  return layer;
+}
+
+function clipHasEffects(clip) {
+  return Boolean(clip?.effects?.length);
+}
+
 function drawVideoLetterboxed(video, w, h, alpha, clip) {
   if (video.readyState < 2 || alpha <= 0) return;
   const vw = video.videoWidth || w, vh = video.videoHeight || h;
-  drawSourceTransformed(ctx, video, vw, vh, w, h, alpha, clip?.transform);
+  if (!clipHasEffects(clip)) {
+    drawSourceTransformed(ctx, video, vw, vh, w, h, alpha, clip?.transform);
+    return;
+  }
+  const time = sourceTimeToGlobal(clips.indexOf(clip), video.currentTime);
+  const layer = renderClipLayer("preview-" + (clip?.id ?? "x"), video, vw, vh, w, h, clip, time);
+  ctx.globalAlpha = alpha;
+  ctx.drawImage(layer, 0, 0);
+  ctx.globalAlpha = 1;
+}
+
+function activeLut() {
+  return customLuts.find((item) => item.id === activeLutId) || null;
+}
+
+function finishFrame(targetCtx, w, h) {
+  applyGradeAndVignette(targetCtx, w, h);
+  const lut = activeLut();
+  if (lut) applyLutToCanvas(targetCtx.canvas, lut.lut, lutIntensity);
+}
+
+/** Composite a custom luma transition between two rendered layers onto targetCtx. */
+function drawLumaTransition(targetCtx, fromLayer, toLayer, mask, progress) {
+  const w = targetCtx.canvas.width, h = targetCtx.canvas.height;
+  const lctx = fromLayer.getContext("2d", { willReadFrequently: true });
+  const base = lctx.getImageData(0, 0, w, h);
+  if (toLayer && mask) {
+    const next = toLayer.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h);
+    lumaBlend(base, next, mask, progress);
+  }
+  const out = layerCanvas("luma-out", w, h);
+  out.getContext("2d").putImageData(base, 0, 0);
+  targetCtx.drawImage(out, 0, 0);
+}
+
+function transitionMask(type) {
+  if (!type.startsWith("luma:")) return null;
+  const id = type.slice(5);
+  return customTransitions.find((item) => item.id === id) || null;
 }
 
 function preloadNextClipForTransition() {
@@ -1356,6 +1478,7 @@ async function activateTransition() {
     if (sourceVideoB.readyState < 1) await waitForMetadata(sourceVideoB);
     await seekMedia(sourceVideoB, nextClip.trimStart);
     if (isPlaying) sourceVideoB.play().catch(() => {});
+    else drawCurrentFrame(); // paused: redraw once the incoming clip is ready
   } catch (err) {
     console.error(err);
   }
@@ -1382,10 +1505,23 @@ function drawCurrentFrame() {
     const type = clampTransitionType(clip.transitionType);
     const outAlpha = videoFadeAlpha(clip, sourceVideo.currentTime);
     const inAlpha = videoFadeAlpha(nextClip, sourceVideoB.currentTime || nextClip.trimStart);
-    if (type === "wipe") {
+    const mask = transitionMask(type);
+    if (type.startsWith("luma:")) {
+      const timeA = sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime);
+      const fromLayer = renderClipLayer("tr-a", sourceVideo.readyState >= 2 ? sourceVideo : null, sourceVideo.videoWidth || w, sourceVideo.videoHeight || h, w, h, clip, timeA);
+      const toLayer = sourceVideoB.readyState >= 2
+        ? renderClipLayer("tr-b", sourceVideoB, sourceVideoB.videoWidth || w, sourceVideoB.videoHeight || h, w, h, nextClip, timeA)
+        : null;
+      drawLumaTransition(ctx, fromLayer, toLayer, mask, p);
+    } else if (type === "wipe") {
       drawVideoLetterboxed(sourceVideo, w, h, outAlpha, clip);
       if (sourceVideoB.readyState >= 2) {
-        drawWipe(ctx, sourceVideoB, sourceVideoB.videoWidth || w, sourceVideoB.videoHeight || h, w, h, p, nextClip);
+        if (clipHasEffects(nextClip)) {
+          const timeB = sourceTimeToGlobal(activeClipIndex + 1, sourceVideoB.currentTime || nextClip.trimStart);
+          drawWipeLayer(ctx, renderClipLayer("wipe-b", sourceVideoB, sourceVideoB.videoWidth || w, sourceVideoB.videoHeight || h, w, h, nextClip, timeB), w, h, p);
+        } else {
+          drawWipe(ctx, sourceVideoB, sourceVideoB.videoWidth || w, sourceVideoB.videoHeight || h, w, h, p, nextClip);
+        }
       }
     } else if (type === "fadeblack") {
       if (p < 0.5) drawVideoLetterboxed(sourceVideo, w, h, outAlpha * (1 - p * 2), clip);
@@ -1402,7 +1538,7 @@ function drawCurrentFrame() {
   }
 
   ctx.restore();
-  applyGradeAndVignette(ctx, w, h);
+  finishFrame(ctx, w, h);
   const globalTime = sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime);
   applyActiveClipVolume();
   drawOverlaysAt(globalTime);
@@ -1615,8 +1751,15 @@ btnExport.addEventListener("click", async () => {
     const totalDuration = getTotalDuration();
     let processedDuration = 0;
 
-    function drawCanvasLetterboxed(srcCanvas, w, h, alpha, clip) {
+    function drawCanvasLetterboxed(srcCanvas, w, h, alpha, clip, time = 0) {
       if (!srcCanvas || alpha <= 0) return;
+      if (clipHasEffects(clip)) {
+        const layer = renderClipLayer("export-" + clip.id, srcCanvas, srcCanvas.width, srcCanvas.height, w, h, clip, time);
+        exportCtx.globalAlpha = alpha;
+        exportCtx.drawImage(layer, 0, 0);
+        exportCtx.globalAlpha = 1;
+        return;
+      }
       drawSourceTransformed(exportCtx, srcCanvas, srcCanvas.width, srcCanvas.height, w, h, alpha, clip?.transform);
     }
 
@@ -1669,12 +1812,20 @@ btnExport.addEventListener("click", async () => {
             frame.width = sample.displayWidth;
             frame.height = sample.displayHeight;
             sample.draw(frame.getContext("2d"), 0, 0, frame.width, frame.height);
-            drawSourceTransformed(
-              exportCtx, frame, frame.width, frame.height,
-              outWidth, outHeight, videoFadeAlpha(clip, sample.timestamp), clip.transform
-            );
+            if (clipHasEffects(clip)) {
+              const time = globalStart + Math.max(0, (sample.timestamp - normalStart) / speed);
+              const layer = renderClipLayer("export-clip", frame, frame.width, frame.height, outWidth, outHeight, clip, time);
+              exportCtx.globalAlpha = videoFadeAlpha(clip, sample.timestamp);
+              exportCtx.drawImage(layer, 0, 0);
+              exportCtx.globalAlpha = 1;
+            } else {
+              drawSourceTransformed(
+                exportCtx, frame, frame.width, frame.height,
+                outWidth, outHeight, videoFadeAlpha(clip, sample.timestamp), clip.transform
+              );
+            }
             exportCtx.restore();
-            applyGradeAndVignette(exportCtx, outWidth, outHeight);
+            finishFrame(exportCtx, outWidth, outHeight);
 
             const globalTime = globalStart + Math.max(0, (sample.timestamp - normalStart) / speed);
             drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);
@@ -1717,18 +1868,29 @@ btnExport.addEventListener("click", async () => {
           const resNext = nextSink ? await nextSink.getCanvas(tNext) : null;
           throwIfAborted(signal);
           const nextCanvas = resNext ? resNext.canvas : null;
-          if (type === "wipe") {
-            drawCanvasLetterboxed(thisCanvas, outWidth, outHeight, 1, clip);
-            if (nextCanvas) drawWipe(exportCtx, nextCanvas, nextCanvas.width, nextCanvas.height, outWidth, outHeight, frac, nextClip);
+          const blendTime = blendStart + frac * transOut;
+          if (type.startsWith("luma:")) {
+            const fromLayer = renderClipLayer("exp-tr-a", thisCanvas, thisCanvas?.width || outWidth, thisCanvas?.height || outHeight, outWidth, outHeight, clip, blendTime);
+            const toLayer = nextCanvas ? renderClipLayer("exp-tr-b", nextCanvas, nextCanvas.width, nextCanvas.height, outWidth, outHeight, nextClip, blendTime) : null;
+            drawLumaTransition(exportCtx, fromLayer, toLayer, transitionMask(type), frac);
+          } else if (type === "wipe") {
+            drawCanvasLetterboxed(thisCanvas, outWidth, outHeight, 1, clip, blendTime);
+            if (nextCanvas) {
+              if (clipHasEffects(nextClip)) {
+                drawWipeLayer(exportCtx, renderClipLayer("exp-tr-b", nextCanvas, nextCanvas.width, nextCanvas.height, outWidth, outHeight, nextClip, blendTime), outWidth, outHeight, frac);
+              } else {
+                drawWipe(exportCtx, nextCanvas, nextCanvas.width, nextCanvas.height, outWidth, outHeight, frac, nextClip);
+              }
+            }
           } else if (type === "fadeblack") {
-            if (frac < 0.5) drawCanvasLetterboxed(thisCanvas, outWidth, outHeight, 1 - frac * 2, clip);
-            else drawCanvasLetterboxed(nextCanvas, outWidth, outHeight, (frac - 0.5) * 2, nextClip);
+            if (frac < 0.5) drawCanvasLetterboxed(thisCanvas, outWidth, outHeight, 1 - frac * 2, clip, blendTime);
+            else drawCanvasLetterboxed(nextCanvas, outWidth, outHeight, (frac - 0.5) * 2, nextClip, blendTime);
           } else {
-            drawCanvasLetterboxed(thisCanvas, outWidth, outHeight, 1 - frac, clip);
-            drawCanvasLetterboxed(nextCanvas, outWidth, outHeight, frac, nextClip);
+            drawCanvasLetterboxed(thisCanvas, outWidth, outHeight, 1 - frac, clip, blendTime);
+            drawCanvasLetterboxed(nextCanvas, outWidth, outHeight, frac, nextClip, blendTime);
           }
           exportCtx.restore();
-          applyGradeAndVignette(exportCtx, outWidth, outHeight);
+          finishFrame(exportCtx, outWidth, outHeight);
 
           const globalTime = blendStart + frac * transOut;
           drawOverlaysOnContext(exportCtx, outWidth, outHeight, globalTime);
@@ -1911,3 +2073,387 @@ function drawOverlaysOnContext(targetCtx, w, h, globalTime) {
     targetCtx.fillText(ov.text, w / 2, y);
   });
 }
+
+// ============================================================
+// CUSTOM LIBRARY — imported LUTs (.cube), luma transitions (.png) and effect presets (.json)
+// ============================================================
+const clipEffectsBlock = document.getElementById("clip-effects-block");
+const clipEffectsEl = document.getElementById("clip-effects");
+const lutSelectEl = document.getElementById("lut-select");
+const lutIntensityEl = document.getElementById("lut-intensity");
+const lutIntensityValueEl = document.getElementById("lut-intensity-value");
+
+const BUILTIN_EFFECTS = EFFECT_TYPES.map((type) => ({ id: "builtin-" + type, type, intensity: type === "mirror" ? 1 : 0.5 }));
+
+function effectName(fx) {
+  return fx.name || t("vfx." + fx.type);
+}
+
+function libraryId(prefix) {
+  return prefix + "-" + Date.now().toString(36) + "-" + (nextLibraryId++);
+}
+
+function openLibraryDb() {
+  return new Promise((resolve, reject) => {
+    if (!("indexedDB" in window)) { resolve(null); return; }
+    const req = indexedDB.open("video-editor-library", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("items", { keyPath: "id" });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function libraryTx(mode, fn) {
+  try {
+    const db = await openLibraryDb();
+    if (!db) return null;
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction("items", mode);
+      const result = fn(tx.objectStore("items"));
+      tx.oncomplete = () => resolve(result?.result ?? null);
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    console.warn("library storage unavailable", err);
+    return null;
+  }
+}
+
+function saveLibraryItem(item) {
+  return libraryTx("readwrite", (store) => store.put(item));
+}
+
+function deleteLibraryItem(id) {
+  return libraryTx("readwrite", (store) => store.delete(id));
+}
+
+async function loadLibrary() {
+  const items = await libraryTx("readonly", (store) => store.getAll());
+  if (!Array.isArray(items)) return;
+  for (const item of items) {
+    try {
+      if (item.kind === "lut") {
+        const lut = parseCube(item.text);
+        customLuts.push({ id: item.id, name: item.name, lut });
+      } else if (item.kind === "transition" && item.blob) {
+        const mask = await decodeMaskBlob(item.blob);
+        customTransitions.push({ id: item.id, name: item.name, blob: item.blob, ...mask });
+      } else if (item.kind === "effect" && EFFECT_TYPES.includes(item.type)) {
+        customEffects.push({ id: item.id, name: item.name, type: item.type, intensity: clampIntensity(item.intensity) });
+      }
+    } catch (err) {
+      console.warn("skipping stored library item", item?.id, err);
+    }
+  }
+  renderLibrary();
+  if (clips.length) renderTimeline();
+}
+
+async function decodeMaskBlob(blob) {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    if (bitmap.width < 2 || bitmap.height < 2) throw new FormatError("trans.tooSmall");
+    const scale = Math.min(1, 640 / Math.max(bitmap.width, bitmap.height));
+    const w = Math.max(2, Math.round(bitmap.width * scale));
+    const h = Math.max(2, Math.round(bitmap.height * scale));
+    const c = document.createElement("canvas");
+    c.width = w;
+    c.height = h;
+    const cx = c.getContext("2d", { willReadFrequently: true });
+    cx.drawImage(bitmap, 0, 0, w, h);
+    return { width: w, height: h, luma: lumaFromPixels(cx.getImageData(0, 0, w, h).data) };
+  } finally {
+    bitmap.close?.();
+  }
+}
+
+function showLibraryError(id, key) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = key ? t(key) : "";
+  el.classList.toggle("hidden", !key);
+  el.dataset.key = key || "";
+}
+
+function baseName(file) {
+  return (file.name || "").replace(/\.[^.]+$/, "").slice(0, 60) || file.name;
+}
+
+async function importLutFile(file) {
+  showLibraryError("lut-error", "");
+  if (!/\.cube$/i.test(file.name)) return showLibraryError("lut-error", "lut.badExt");
+  if (file.size > MAX_CUBE_BYTES) return showLibraryError("lut-error", "lib.tooBig");
+  let lut;
+  try {
+    lut = parseCube(await file.text());
+  } catch (err) {
+    return showLibraryError("lut-error", err instanceof FormatError ? err.code : "cube.badLine");
+  }
+  const item = { id: libraryId("lut"), name: lut.title || baseName(file), lut };
+  customLuts.push(item);
+  await saveLibraryItem({ id: item.id, kind: "lut", name: item.name, text: await file.text() });
+  pushHistory();
+  activeLutId = item.id;
+  lutIntensity = 1;
+  renderLibrary();
+  refreshPreviewIfPaused();
+}
+
+async function importTransitionFile(file) {
+  showLibraryError("transition-error", "");
+  if (!/\.png$/i.test(file.name) && file.type !== "image/png") return showLibraryError("transition-error", "trans.badExt");
+  if (file.size > MAX_MASK_BYTES) return showLibraryError("transition-error", "lib.tooBig");
+  const head = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+  if (head.length < 8 || signature.some((b, i) => head[i] !== b)) return showLibraryError("transition-error", "trans.badPng");
+  let mask;
+  try {
+    mask = await decodeMaskBlob(file);
+  } catch (err) {
+    return showLibraryError("transition-error", err instanceof FormatError ? err.code : "trans.badPng");
+  }
+  const item = { id: libraryId("mask"), name: baseName(file), blob: file, ...mask };
+  customTransitions.push(item);
+  await saveLibraryItem({ id: item.id, kind: "transition", name: item.name, blob: file });
+  renderLibrary();
+  if (clips.length) renderTimeline();
+}
+
+async function importEffectFile(file) {
+  showLibraryError("effect-error", "");
+  if (!/\.json$/i.test(file.name)) return showLibraryError("effect-error", "effect.badExt");
+  if (file.size > MAX_EFFECT_BYTES) return showLibraryError("effect-error", "lib.tooBig");
+  let preset;
+  try {
+    preset = parseEffectPreset(await file.text());
+  } catch (err) {
+    return showLibraryError("effect-error", err instanceof FormatError ? err.code : "effect.badJson");
+  }
+  const item = { id: libraryId("fx"), ...preset };
+  customEffects.push(item);
+  await saveLibraryItem({ id: item.id, kind: "effect", ...preset });
+  renderLibrary();
+}
+
+function bindImport(buttonId, inputId, handler) {
+  const input = document.getElementById(inputId);
+  document.getElementById(buttonId)?.addEventListener("click", () => input?.click());
+  input?.addEventListener("change", async () => {
+    const file = input.files?.[0];
+    input.value = "";
+    if (file) await handler(file);
+  });
+}
+bindImport("btn-import-lut", "lut-input", importLutFile);
+bindImport("btn-import-lut-pool", "lut-input", importLutFile);
+bindImport("btn-import-transition", "transition-input", importTransitionFile);
+bindImport("btn-import-effect", "effect-input", importEffectFile);
+
+function libraryRow(label, onApply, onRemove, applyTitle) {
+  const row = document.createElement("div");
+  row.className = "lib-row";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "fx-item lib-apply";
+  btn.textContent = label;
+  btn.title = applyTitle;
+  btn.addEventListener("click", onApply);
+  row.appendChild(btn);
+  if (onRemove) {
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "lib-remove";
+    del.textContent = "×";
+    del.title = t("lib.remove");
+    del.setAttribute("aria-label", t("lib.remove") + ": " + label);
+    del.addEventListener("click", onRemove);
+    row.appendChild(del);
+  }
+  return row;
+}
+
+function setActiveLut(id) {
+  if (activeLutId === id) return;
+  pushHistory();
+  activeLutId = id;
+  renderLibrary();
+  refreshPreviewIfPaused();
+}
+
+function applyTransitionType(value) {
+  const clip = clips.find((item) => item.id === selectedClipId);
+  if (!clip) return;
+  const index = clips.indexOf(clip);
+  if (index >= clips.length - 1) return;
+  pushHistory();
+  clip.transitionType = clampTransitionType(value);
+  if (!clip.transitionOut) {
+    const next = clips[index + 1];
+    clip.transitionOut = Math.min(0.5, maxTransitionDuration(clip, next));
+    clampAllTransitions(clips);
+  }
+  renderTimeline();
+  renderInspector();
+  updateTotalDuration();
+  refreshPreviewIfPaused();
+}
+
+function addEffectToSelected(fx) {
+  const clip = clips.find((item) => item.id === selectedClipId);
+  if (!clip) return;
+  pushHistory();
+  clip.effects = copyEffects(clip.effects);
+  clip.effects.push({ type: fx.type, intensity: clampIntensity(fx.intensity), name: fx.name || "" });
+  renderInspector();
+  refreshPreviewIfPaused();
+}
+
+function removeLibraryEntry(list, id, kind) {
+  const index = list.findIndex((item) => item.id === id);
+  if (index < 0) return;
+  list.splice(index, 1);
+  deleteLibraryItem(id);
+  if (kind === "lut" && activeLutId === id) activeLutId = null;
+  renderLibrary();
+  if (clips.length) {
+    renderTimeline();
+    renderInspector();
+  }
+  refreshPreviewIfPaused();
+}
+
+function renderLibrary() {
+  if (lutSelectEl) {
+    lutSelectEl.replaceChildren();
+    const none = document.createElement("option");
+    none.value = "";
+    none.textContent = t("lut.none");
+    lutSelectEl.appendChild(none);
+    customLuts.forEach((item) => {
+      const option = document.createElement("option");
+      option.value = item.id;
+      option.textContent = item.name;
+      lutSelectEl.appendChild(option);
+    });
+    if (activeLutId && !customLuts.some((item) => item.id === activeLutId)) activeLutId = null;
+    lutSelectEl.value = activeLutId || "";
+  }
+  if (lutIntensityEl) {
+    lutIntensityEl.value = String(lutIntensity);
+    lutIntensityEl.disabled = !activeLutId;
+    if (lutIntensityValueEl) lutIntensityValueEl.textContent = Math.round(lutIntensity * 100) + "%";
+  }
+
+  const lutPool = document.getElementById("custom-luts");
+  const lutList = document.getElementById("lut-library");
+  [lutPool, lutList].forEach((container) => {
+    if (!container) return;
+    container.replaceChildren();
+    customLuts.forEach((item) => {
+      const row = libraryRow(item.name, () => setActiveLut(item.id), () => removeLibraryEntry(customLuts, item.id, "lut"), t("lut.apply"));
+      row.classList.toggle("is-active", item.id === activeLutId);
+      if (item.id === activeLutId) row.querySelector("button").classList.add("is-active");
+      container.appendChild(row);
+    });
+  });
+
+  const transPool = document.getElementById("custom-transitions");
+  if (transPool) {
+    transPool.replaceChildren();
+    customTransitions.forEach((item) => {
+      transPool.appendChild(libraryRow(item.name, () => applyTransitionType("luma:" + item.id), () => removeLibraryEntry(customTransitions, item.id, "transition"), t("trans.apply")));
+    });
+  }
+
+  const pool = document.getElementById("vfx-pool");
+  if (pool) {
+    pool.replaceChildren();
+    BUILTIN_EFFECTS.forEach((fx) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "fx-item";
+      btn.dataset.vfx = fx.type;
+      btn.textContent = t("vfx." + fx.type);
+      btn.title = t("vfx.apply");
+      btn.addEventListener("click", () => addEffectToSelected(fx));
+      pool.appendChild(btn);
+    });
+  }
+  const customPool = document.getElementById("custom-effects");
+  if (customPool) {
+    customPool.replaceChildren();
+    customEffects.forEach((fx) => {
+      customPool.appendChild(libraryRow(fx.name, () => addEffectToSelected(fx), () => removeLibraryEntry(customEffects, fx.id, "effect"), t("vfx.apply")));
+    });
+  }
+}
+
+lutSelectEl?.addEventListener("change", () => setActiveLut(lutSelectEl.value || null));
+lutIntensityEl?.addEventListener("pointerdown", beginHistoryGesture);
+lutIntensityEl?.addEventListener("keydown", beginHistoryGesture, true);
+lutIntensityEl?.addEventListener("input", () => {
+  lutIntensity = clampIntensity(lutIntensityEl.value, 1);
+  if (lutIntensityValueEl) lutIntensityValueEl.textContent = Math.round(lutIntensity * 100) + "%";
+  refreshPreviewIfPaused();
+});
+lutIntensityEl?.addEventListener("change", () => commitHistoryGesture());
+
+function renderClipEffects(clip) {
+  if (!clipEffectsEl) return;
+  clipEffectsEl.replaceChildren();
+  const effects = clip?.effects || [];
+  if (!effects.length) {
+    const empty = document.createElement("p");
+    empty.className = "panel-note";
+    empty.textContent = t("vfx.empty");
+    clipEffectsEl.appendChild(empty);
+    return;
+  }
+  effects.forEach((fx, index) => {
+    const row = document.createElement("div");
+    row.className = "clip-effect";
+    const head = document.createElement("div");
+    head.className = "slider-caption";
+    const name = document.createElement("span");
+    name.textContent = effectName(fx);
+    const value = document.createElement("span");
+    value.className = "slider-value mono";
+    value.textContent = Math.round(fx.intensity * 100) + "%";
+    head.append(name, value);
+    const line = document.createElement("div");
+    line.className = "clip-effect-line";
+    const slider = document.createElement("input");
+    slider.type = "range";
+    slider.min = "0";
+    slider.max = "1";
+    slider.step = "0.05";
+    slider.value = String(fx.intensity);
+    slider.setAttribute("aria-label", t("vfx.intensity") + ": " + effectName(fx));
+    trackHistoryGesture(slider);
+    slider.addEventListener("input", () => {
+      fx.intensity = clampIntensity(slider.value);
+      value.textContent = Math.round(fx.intensity * 100) + "%";
+      refreshPreviewIfPaused();
+    });
+    slider.addEventListener("change", () => commitHistoryGesture());
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "lib-remove";
+    remove.textContent = "×";
+    remove.title = t("vfx.remove");
+    remove.setAttribute("aria-label", t("vfx.remove") + ": " + effectName(fx));
+    remove.addEventListener("click", () => {
+      pushHistory();
+      clip.effects = copyEffects(clip.effects);
+      clip.effects.splice(index, 1);
+      renderClipEffects(clip);
+      refreshPreviewIfPaused();
+    });
+    line.append(slider, remove);
+    row.append(head, line);
+    clipEffectsEl.appendChild(row);
+  });
+}
+
+renderLibrary();
+loadLibrary();

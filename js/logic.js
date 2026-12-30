@@ -165,7 +165,10 @@ export function isAbortError(err) {
 export const TRANSITION_TYPES = ["dissolve", "fadeblack", "wipe"];
 
 export function clampTransitionType(value) {
-  return TRANSITION_TYPES.includes(value) ? value : "dissolve";
+  if (TRANSITION_TYPES.includes(value)) return value;
+  // Custom luma-mask transitions are stored as "luma:<id>".
+  if (typeof value === "string" && /^luma:[\w-]{1,64}$/.test(value)) return value;
+  return "dissolve";
 }
 
 export function videoFadeAlpha(clip, sourceTime) {
