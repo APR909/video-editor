@@ -1252,3 +1252,23 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
 .topbar-export-btn { padding: 4px 10px; font-size: 12px; }
 .topbar-export-btn:disabled, #btn-export-avi:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
 .export-row .btn-primary { flex: 0 1 auto; }
+
+/* ---------- independent audio track (A2) and track mixer ---------- */
+.audio-import-row { margin-top: 8px; }
+.audio-track-lane { position: relative; height: 36px; flex: none; overflow: hidden; background: #16202a; border-top: 1px solid #111; }
+.track-head-a2 { height: 36px; }
+.a2-clip { position: absolute; top: 2px; bottom: 2px; overflow: hidden; background: #1d3b52; border: 1px solid #2b5876; border-radius: 2px; cursor: grab; touch-action: none; }
+.a2-clip.is-selected { border-color: #f0f0f0; }
+.a2-wave { display: block; width: 100%; height: 100%; }
+.a2-name { position: absolute; left: 4px; top: 1px; max-width: calc(100% - 8px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; color: #e8f4ff; text-shadow: 0 1px 2px #000; pointer-events: none; }
+.track-mixer { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 4px 0; }
+.mixer-track { display: flex; align-items: center; gap: 6px; }
+.mixer-label { font-size: 10px; color: #aaa; }
+.mixer-track input[type="range"] { width: 90px; }
+.mixer-mute { padding: 2px 6px; font-size: 10px; }
+.mixer-mute.is-on { background: #7a1f2b; color: #fff; }
+.audio-inspector { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid #333; }
+.audio-inspector.hidden { display: none; }
+.a2-inspector-name { margin: 0; font-size: 11px; color: #ddd; overflow-wrap: anywhere; }
+.audio-inspector .editor-control { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.audio-inspector input[type="number"] { width: 80px; }

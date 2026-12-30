@@ -6,3 +6,4 @@ test-results/
 tests/fixtures/*.mp4
 tests/fixtures/*.webm
 tests/fixtures/clip*
+tests/fixtures/*.wav
