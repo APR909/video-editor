@@ -195,6 +195,26 @@ export const TOOL_DEFINITIONS = [
   {
     type: "function",
     function: {
+      name: "chroma_key",
+      description: "Enable or disable green screen (chroma key) on a video clip of V1 or an overlay track V2-V4. Keyed areas become transparent on V2-V4 and black on V1. Not the same as the 'chroma' chromatic aberration effect.",
+      parameters: {
+        type: "object",
+        properties: {
+          track: { type: "string", enum: ["v1", "v2", "v3", "v4"], description: "Track of the clip (defaults to v1)." },
+          clipId: { type: "integer", description: "Clip id from project state." },
+          clipNumber: { type: "integer", description: "1-based clip index on that track (defaults to 1)." },
+          enabled: { type: "boolean", description: "Turn chroma key on (default) or off." },
+          color: { type: "string", description: "Key color as hex, default #00ff00 (green)." },
+          similarity: { type: "number", description: "Tolerance 0 to 1 (default 0.4)." },
+          softness: { type: "number", description: "Edge softness 0 to 1 (default 0.1)." },
+          spill: { type: "number", description: "Spill suppression 0 to 1 (default 0.5)." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "seek",
       description: "Move the timeline playhead to a specific time in seconds.",
       parameters: {
@@ -458,6 +478,29 @@ export function validateToolCall(name, rawArgs) {
       if (!hasAny) return { ok: false, error: "adjust_color requires at least one color parameter." };
       return { ok: true, name: toolName, args: out };
     }
+    case "chroma_key": {
+      const track = a.track == null ? "v1" : String(a.track).toLowerCase();
+      if (!["v1", "v2", "v3", "v4"].includes(track)) return { ok: false, error: "chroma_key track must be v1, v2, v3 or v4." };
+      if (a.clipId != null && !isPosInt(a.clipId)) return { ok: false, error: "clipId must be a positive integer." };
+      if (a.clipNumber != null && !isPosInt(a.clipNumber)) return { ok: false, error: "clipNumber must be a positive integer." };
+      const out = { track, clipId: a.clipId ?? null, clipNumber: a.clipNumber ?? null, enabled: true };
+      if (a.enabled != null) {
+        if (typeof a.enabled !== "boolean") return { ok: false, error: "enabled must be a boolean." };
+        out.enabled = a.enabled;
+      }
+      if (a.color != null) {
+        const c = String(a.color).trim().toLowerCase();
+        if (!/^#[0-9a-f]{6}$/.test(c)) return { ok: false, error: "color must be a 6-digit hex string like #00ff00." };
+        out.color = c;
+      }
+      for (const k of ["similarity", "softness", "spill"]) {
+        if (a[k] != null) {
+          if (!isFiniteNum(a[k]) || a[k] < 0 || a[k] > 1) return { ok: false, error: k + " must be a number between 0 and 1." };
+          out[k] = a[k];
+        }
+      }
+      return { ok: true, name: toolName, args: out };
+    }
     case "seek": {
       if (!isFiniteNum(a.time) || a.time < 0) return { ok: false, error: "seek requires a non-negative number 'time'." };
       return { ok: true, name: toolName, args: { time: a.time } };
@@ -556,6 +599,7 @@ export function buildSystemPrompt(lang, projectSummary) {
     '- "baja el brillo" / "decrease brightness" -> adjust_color {"brightnessDelta": -15}',
     '- "baja el volumen de A2 a la mitad" -> set_track_audio with track "a2" and volume equal to half of the current volume of A2 (1 -> 0.5, 0.8 -> 0.4).',
     '- "corta los silencios" / "remove silences" -> remove_silences {}',
+    '- "pon croma verde en el clip de V2" / "green screen the V2 clip" -> chroma_key {"track": "v2"}',
     "Current project state (JSON):",
     JSON.stringify(projectSummary),
   ].join("\n");

@@ -102,13 +102,14 @@ export function splitClipAtSourceTime(clip, sourceTime, nextId) {
   const start = Number(clip.trimStart) || 0;
   const end = Number(clip.trimEnd) || 0;
   if (!Number.isFinite(t) || t < start + MIN_CLIP_LENGTH || t > end - MIN_CLIP_LENGTH) return null;
-  const left = { ...clip, trimEnd: t, transitionOut: 0 };
+  const left = { ...clip, trimEnd: t, transitionOut: 0, chromaKey: clip.chromaKey ? { ...clip.chromaKey } : null };
   const right = {
     ...clip,
     id: nextId,
     trimStart: t,
     transitionOut: clip.transitionOut || 0,
     transform: { ...(clip.transform || defaultTransform()) },
+    chromaKey: clip.chromaKey ? { ...clip.chromaKey } : null,
   };
   return { left, right };
 }

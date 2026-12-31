@@ -519,6 +519,72 @@ await checkAsync("callChatCompletions handles tool calls, unsupported-tools erro
   assert.equal(authFail.code, "auth_error");
 });
 
+
+import { applyChromaKey, normalizeChromaKey, CHROMA_DEFAULTS } from "../js/chroma.js";
+
+function pixels(list) {
+  const data = new Uint8ClampedArray(list.length * 4);
+  list.forEach(([r, g, b, a = 255], i) => { data.set([r, g, b, a], i * 4); });
+  return { data, width: list.length, height: 1 };
+}
+function px(img, i) { return Array.from(img.data.slice(i * 4, i * 4 + 4)); }
+
+check("chroma key defaults key pure green and keep skin and other colors", () => {
+  const img = pixels([[0, 255, 0], [224, 172, 140], [200, 40, 40], [30, 60, 200], [255, 255, 255], [10, 10, 10]]);
+  applyChromaKey(img, { ...CHROMA_DEFAULTS, enabled: true }, "transparent");
+  assert.equal(px(img, 0)[3], 0);
+  for (let i = 1; i < 6; i++) assert.equal(px(img, i)[3], 255, "pixel " + i);
+  const v1 = pixels([[0, 255, 0], [224, 172, 140]]);
+  applyChromaKey(v1, { ...CHROMA_DEFAULTS, enabled: true }, "black");
+  assert.deepEqual(px(v1, 0), [0, 0, 0, 255]);
+  assert.deepEqual(px(v1, 1).slice(0, 3), [224, 172, 140]);
+  assert.equal(px(v1, 1)[3], 255);
+});
+
+check("chroma key softness gives a smooth alpha gradient at the edge", () => {
+  const key = { enabled: true, color: "#00ff00", similarity: 0.2, softness: 0.3, spill: 0 };
+  const samples = [];
+  for (let g = 255; g >= 40; g -= 15) samples.push([Math.round((255 - g) * 0.6), g, Math.round((255 - g) * 0.4)]);
+  const img = pixels(samples);
+  applyChromaKey(img, key, "transparent");
+  const alphas = samples.map((_, i) => px(img, i)[3]);
+  assert.equal(alphas[0], 0);
+  assert.equal(alphas[alphas.length - 1], 255);
+  const mid = alphas.filter((a) => a > 0 && a < 255);
+  assert.ok(mid.length >= 2, "expected partial alphas, got " + alphas.join(","));
+  for (let i = 1; i < alphas.length; i++) assert.ok(alphas[i] >= alphas[i - 1], "alpha should rise: " + alphas.join(","));
+  const hard = pixels(samples);
+  applyChromaKey(hard, { ...key, softness: 0 }, "transparent");
+  const hardAlphas = samples.map((_, i) => px(hard, i)[3]);
+  assert.ok(hardAlphas.every((a) => a === 0 || a === 255), "softness 0 is a hard edge: " + hardAlphas.join(","));
+});
+
+check("chroma key spill suppression reduces green spill on partly keyed pixels", () => {
+  // Yellowish-green edge pixel, partially keyed.
+  const edge = [120, 200, 60];
+  const base = { enabled: true, color: "#00ff00", similarity: 0.05, softness: 0.6 };
+  const off = pixels([edge]);
+  applyChromaKey(off, { ...base, spill: 0 }, "transparent");
+  const on = pixels([edge]);
+  applyChromaKey(on, { ...base, spill: 1 }, "transparent");
+  const a = px(off, 0), b = px(on, 0);
+  assert.ok(a[3] > 0 && a[3] < 255, "edge should be partial, alpha " + a[3]);
+  assert.equal(b[3], a[3]);
+  assert.ok(b[1] < a[1] - 10, "green channel should drop: " + a[1] + " -> " + b[1]);
+  assert.equal(b[0], a[0]);
+  assert.equal(b[2], a[2]);
+  const kept = pixels([[224, 172, 140]]);
+  applyChromaKey(kept, { ...base, spill: 1 }, "transparent");
+  assert.deepEqual(px(kept, 0).slice(0, 3), [224, 172, 140]);
+});
+
+check("chroma key settings are normalized and validated", () => {
+  assert.deepEqual(normalizeChromaKey(null), CHROMA_DEFAULTS);
+  const n = normalizeChromaKey({ enabled: 1, color: "#ABCDEF", similarity: 4, softness: -1, spill: "x" });
+  assert.deepEqual(n, { enabled: true, color: "#abcdef", similarity: 1, softness: 0, spill: 0.5 });
+  assert.equal(normalizeChromaKey({ color: "green" }).color, "#00ff00");
+});
+
 const failures = results.filter((item) => !item.passed);
 for (const item of results) console.log((item.passed ? "PASS " : "FAIL ") + item.name);
 if (failures.length) {

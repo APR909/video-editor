@@ -4,6 +4,7 @@ import {
   audioFadeGain, videoFadeAlpha, clampTransitionType, clampHue, clampGradeShift, clampOverlaySize,
 } from "./logic.js";
 import { applyEffectStack, applyLutToCanvas, lumaBlend } from "./customfx.js";
+import { chromaKeyActive, applyChromaKeyToCanvas } from "./chroma.js";
 import { syncMediaVoiceFilter } from "./voice.js";
 import {
   state, t, canvas, ctx, sourceVideo, sourceVideoB, btnPlay, iconPlay, iconPause, seekEl,
@@ -255,11 +256,12 @@ export function renderClipLayer(name, source, sw, sh, w, h, clip, time) {
   if (source) drawSourceTransformed(lctx, source, sw, sh, w, h, 1, clip?.transform);
   lctx.restore();
   applyEffectStack(layer, clip?.effects, time);
+  if (chromaKeyActive(clip)) applyChromaKeyToCanvas(layer, clip.chromaKey, "black");
   return layer;
 }
 
 export function clipHasEffects(clip) {
-  return Boolean(clip?.effects?.length);
+  return Boolean(clip?.effects?.length) || chromaKeyActive(clip);
 }
 
 export function drawVideoLetterboxed(video, w, h, alpha, clip) {

@@ -16,6 +16,8 @@ import {
 } from "./preview.js";
 import { updateExportButtons } from "./export.js";
 import { renderClipEffects, renderLibrary } from "./library.js";
+import { copyChromaKey } from "./chroma.js";
+import { buildChromaControls } from "./chroma-ui.js";
 
 export function afterTimelineMutation({ reset = true } = {}) {
   state.clips.forEach(hydrateClip);
@@ -464,6 +466,7 @@ export function renderInspector() {
     else clipInspectorEl.appendChild(clipControlsEl);
   }
   renderClipEffects(clip);
+  clipInspectorEl.appendChild(buildChromaControls(clip, "v1-" + clip.id, () => { renderInspector(); renderTimeline(); }));
 }
 
 export function currentPlayheadTime() {
@@ -517,7 +520,7 @@ export function moveV1ClipToOverlay(clipId, track) {
   state.videoTracks.addClipFromMedia({
     mediaId: media.id, name: media.file.name, file: media.file, objectUrl: media.objectUrl,
     duration: media.duration, width: media.width, height: media.height, input: media.input, videoTrack: media.videoTrack,
-  }, track, start, clip.trimStart, clip.trimEnd);
+  }, track, start, clip.trimStart, clip.trimEnd, clip.chromaKey);
   state.selectedClipId = state.clips[Math.min(index, state.clips.length - 1)]?.id ?? null;
   state.v1SelectionActive = false;
   state.activeClipIndex = -1;
@@ -540,6 +543,7 @@ export function moveOverlayToV1() {
   const clip = hydrateClip({
     id: state.nextClipId++, mediaId: media.id, trimStart: ov.trimStart, trimEnd: ov.trimEnd, speed: 1,
     volume: 1, muted: false, transitionOut: 0, fadeIn: 0, fadeOut: 0, transform: defaultTransform(),
+    chromaKey: copyChromaKey(ov.chromaKey),
   });
   state.clips.push(clip);
   state.selectedClipId = clip.id;
@@ -561,6 +565,7 @@ export function duplicateSelected() {
     id: state.nextClipId++,
     transform: clampTransform({ ...clip.transform }),
     effects: copyEffects(clip.effects),
+    chromaKey: copyChromaKey(clip.chromaKey),
   });
   state.clips.splice(index + 1, 0, copy);
   state.selectedClipId = copy.id;

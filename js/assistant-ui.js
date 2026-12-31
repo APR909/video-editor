@@ -4,6 +4,7 @@ import {
   TOOL_DEFINITIONS, normalizeBaseUrl, dispatchToolCalls, buildSystemPrompt, callChatCompletions,
 } from "./assistant.js";
 import { detectSilentRegions, applySilenceCutsToClip } from "./silence.js";
+import { normalizeChromaKey } from "./chroma.js";
 import {
   clampTrim, clipLength, clipSpeed, clampOverlaySize, splitClipAtSourceTime,
 } from "./logic.js";
@@ -327,6 +328,25 @@ function createEditorHandlers() {
       if (touchedSlider && args.preset == null) next.preset = "custom";
       writeFilters(next);
       return { ok: true, mutated: true, summary: t("ai.act.color") };
+    },
+
+    chroma_key: async ({ track, clipId, clipNumber, enabled, color, similarity, softness, spill }) => {
+      let clip = null;
+      if (track === "v1") {
+        clip = resolveV1Clip(clipId, clipNumber ?? (clipId == null ? 1 : null))?.clip || null;
+      } else {
+        clip = state.videoTracks?.findClip?.(Number(track.slice(1)), clipId, clipNumber ?? (clipId == null ? 1 : null)) || null;
+      }
+      if (!clip) return { ok: false, error: t("ai.err.clipNotFound") };
+      const next = { ...normalizeChromaKey(clip.chromaKey), enabled };
+      if (color != null) next.color = color;
+      if (similarity != null) next.similarity = similarity;
+      if (softness != null) next.softness = softness;
+      if (spill != null) next.spill = spill;
+      clip.chromaKey = next;
+      renderInspector();
+      state.videoTracks?.render();
+      return { ok: true, mutated: true, summary: t(enabled ? "ai.act.chromaOn" : "ai.act.chromaOff", { track: track.toUpperCase(), id: clip.id }) };
     },
 
     seek: async ({ time }) => {

@@ -1,6 +1,8 @@
 // Multi-track overlay video lanes (V2-V4): add/remove tracks, import/drag clips,
 // PiP transform inspector, live preview sync and export compositing.
 import { clampTransform } from "./logic.js";
+import { copyChromaKey, chromaKeyActive, applyChromaKeyToCanvas } from "./chroma.js";
+import { buildChromaControls } from "./chroma-ui.js";
 import {
   MAX_VIDEO_TRACKS, defaultOverlayTransform, overlayClipLength,
   clampOverlayTrim, overlayTimelineDuration, activeOverlaysAt,
@@ -30,7 +32,7 @@ export function createVideoTracks(api) {
       trackCount,
       nextId,
       selectedId,
-      clips: clips.map((c) => ({ ...c, transform: { ...c.transform } })),
+      clips: clips.map((c) => ({ ...c, transform: { ...c.transform }, chromaKey: copyChromaKey(c.chromaKey) })),
     };
   }
 
@@ -38,7 +40,7 @@ export function createVideoTracks(api) {
     if (!snap) return;
     trackCount = Math.max(1, Math.min(MAX_VIDEO_TRACKS, snap.trackCount || 1));
     nextId = snap.nextId || 1;
-    clips = (snap.clips || []).map((c) => ({ ...c, transform: clampTransform(c.transform) }));
+    clips = (snap.clips || []).map((c) => ({ ...c, transform: clampTransform(c.transform), chromaKey: copyChromaKey(c.chromaKey) }));
     selectedId = clips.some((c) => c.id === snap.selectedId) ? snap.selectedId : null;
     syncPlayers();
   }
@@ -142,7 +144,7 @@ export function createVideoTracks(api) {
     return clip;
   }
 
-  function addClipFromMedia(media, track, start, trimStart, trimEnd) {
+  function addClipFromMedia(media, track, start, trimStart, trimEnd, chromaKey = null) {
     const tr = Math.max(2, Math.min(MAX_VIDEO_TRACKS, track));
     if (trackCount < tr) { trackCount = tr; scrollToTrack = tr; }
     const clip = {
@@ -159,6 +161,7 @@ export function createVideoTracks(api) {
       trimStart,
       trimEnd,
       transform: defaultOverlayTransform(),
+      chromaKey: copyChromaKey(chromaKey),
       input: media.input,
       videoTrack: media.videoTrack,
     };
@@ -224,8 +227,24 @@ export function createVideoTracks(api) {
     for (const { clip } of activeOverlaysAt(clips, time, trackCount)) {
       const el = players.get(clip.id);
       if (!el || el.readyState < 2) continue;
-      api.drawTransformed(targetCtx, el, el.videoWidth || clip.width || w, el.videoHeight || clip.height || h, w, h, 1, clip.transform);
+      drawOverlay(targetCtx, clip, el, el.videoWidth || clip.width || w, el.videoHeight || clip.height || h, w, h);
     }
+  }
+
+  const keyLayers = new Map();
+  function drawOverlay(targetCtx, clip, source, sw, sh, w, h) {
+    if (!chromaKeyActive(clip)) {
+      api.drawTransformed(targetCtx, source, sw, sh, w, h, 1, clip.transform);
+      return;
+    }
+    let layer = keyLayers.get(clip.id);
+    if (!layer) { layer = document.createElement("canvas"); keyLayers.set(clip.id, layer); }
+    if (layer.width !== w || layer.height !== h) { layer.width = w; layer.height = h; }
+    const lctx = layer.getContext("2d");
+    lctx.clearRect(0, 0, w, h);
+    api.drawTransformed(lctx, source, sw, sh, w, h, 1, clip.transform);
+    applyChromaKeyToCanvas(layer, clip.chromaKey, "transparent");
+    targetCtx.drawImage(layer, 0, 0);
   }
 
   async function prepareExportSinks(outWidth) {
@@ -245,7 +264,7 @@ export function createVideoTracks(api) {
       if (!sink) continue;
       const res = await sink.getCanvas(localTime);
       if (!res?.canvas) continue;
-      api.drawTransformed(exportCtx, res.canvas, res.canvas.width, res.canvas.height, outWidth, outHeight, 1, clip.transform);
+      drawOverlay(exportCtx, clip, res.canvas, res.canvas.width, res.canvas.height, outWidth, outHeight);
     }
   }
 
@@ -439,6 +458,8 @@ export function createVideoTracks(api) {
     toV1.id = "btn-overlay-to-v1";
     toV1.textContent = t("tracks.moveToV1");
     toV1.addEventListener("click", () => api.moveOverlayToV1());
+    inspector.appendChild(buildChromaControls(clip, "ov-" + clip.id, () => render()));
+
     inspector.appendChild(toV1);
 
     const del = document.createElement("button");
@@ -514,6 +535,11 @@ export function createVideoTracks(api) {
       }
       api.refresh?.();
       return true;
+    },
+    findClip: (track, clipId, clipNumber) => {
+      if (clipId != null) return clips.find((c) => c.id === clipId && c.track === track) || null;
+      const onTrack = clips.filter((c) => c.track === track).sort((a, b) => a.start - b.start);
+      return onTrack[(clipNumber || 1) - 1] || null;
     },
     getSummary: () => ({
       trackCount,
