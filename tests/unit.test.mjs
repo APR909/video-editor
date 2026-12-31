@@ -361,6 +361,141 @@ check("overlay video track helpers order V2-V4 bottom-to-top and extend timeline
   assert.deepEqual(clampOverlayTrim(5, 4.98, 2), { trimStart: 4.95, trimEnd: 5 });
 });
 
+
+import { detectSilentRegions, applySilenceCutsToClip } from "../js/silence.js";
+import {
+  TOOL_DEFINITIONS, validateToolCall, dispatchToolCalls, callChatCompletions, normalizeBaseUrl,
+} from "../js/assistant.js";
+
+async function checkAsync(name, fn) {
+  try {
+    await fn();
+    results.push({ name, passed: true });
+  } catch (error) {
+    results.push({ name, passed: false, error: String(error.message || error) });
+  }
+}
+
+check("detectSilentRegions finds long silences, ignores short pauses and applies padding", () => {
+  const sr = 1000; // 1 kHz synthetic signal: 4.5s total
+  // [0..1.0] tone, [1.0..1.2] short pause (0.2s < 0.4s), [1.2..2.0] tone, [2.0..3.5] silence (1.5s), [3.5..4.5] tone
+  const samples = new Float32Array(Math.round(4.5 * sr));
+  const fillTone = (s0, s1) => {
+    for (let i = Math.round(s0 * sr); i < Math.round(s1 * sr); i++) {
+      samples[i] = 0.5 * Math.sin((2 * Math.PI * 100 * i) / sr);
+    }
+  };
+  fillTone(0, 1.0);
+  fillTone(1.2, 2.0);
+  fillTone(3.5, 4.5);
+
+  const res = detectSilentRegions(samples, sr, { thresholdDb: -35, minDuration: 0.4, padding: 0.06 });
+  assert.equal(res.silences.length, 1);
+  assert.ok(res.silences[0].start >= 2.04 && res.silences[0].start <= 2.12, "start with padding");
+  assert.ok(res.silences[0].end >= 3.38 && res.silences[0].end <= 3.48, "end with padding");
+  assert.equal(res.keptSegments.length, 2);
+  assert.ok(res.totalRemoved > 1.2 && res.totalRemoved < 1.5);
+
+  // applySilenceCutsToClip splits the clip into 2 sub-clips and clears internal transition
+  let nextId = 10;
+  const clip = { id: 1, mediaId: 1, duration: 4.5, trimStart: 0, trimEnd: 4.5, speed: 1, volume: 1, muted: false, transitionOut: 0.5, effects: [{ id: 1, type: "grain", intensity: 0.4 }] };
+  const subs = applySilenceCutsToClip(clip, res.keptSegments, () => nextId++);
+  assert.equal(subs.length, 2);
+  assert.equal(subs[0].id, 1);
+  assert.equal(subs[1].id, 10);
+  assert.equal(subs[0].transitionOut, 0);
+  assert.equal(subs[1].transitionOut, 0.5);
+  assert.equal(subs[1].effects.length, 1);
+});
+
+check("validateToolCall accepts valid tool calls and rejects bad args without throwing", () => {
+  assert.ok(TOOL_DEFINITIONS.length >= 10);
+  assert.equal(normalizeBaseUrl("http://localhost:11434/v1///"), "http://localhost:11434/v1");
+  assert.equal(normalizeBaseUrl("ftp://bad"), "");
+
+  const okTitle = validateToolCall("add_title", JSON.stringify({ text: "Hola", start: 0, end: 2.5, position: "top", color: "#ff0000" }));
+  assert.equal(okTitle.ok, true);
+  assert.equal(okTitle.args.text, "Hola");
+
+  const okColor = validateToolCall("adjust_color", { contrastDelta: 20, brightness: 110 });
+  assert.equal(okColor.ok, true);
+
+  const okTrack = validateToolCall("set_track_audio", { track: "a2", volume: 0.5, muted: false });
+  assert.equal(okTrack.ok, true);
+
+  assert.equal(validateToolCall("add_title", "{not-json").ok, false);
+  assert.equal(validateToolCall("unknown_tool", {}).ok, false);
+  assert.equal(validateToolCall("split_clip", { time: -1 }).ok, false);
+  assert.equal(validateToolCall("set_track_audio", { track: "a9", volume: 0.5 }).ok, false);
+  assert.equal(validateToolCall("set_track_audio", { track: "a2", volume: 5 }).ok, false);
+  assert.equal(validateToolCall("add_title", { text: "Hi", color: "red" }).ok, false);
+  assert.equal(validateToolCall("remove_silences", { thresholdDb: 10 }).ok, false);
+});
+
+await checkAsync("dispatchToolCalls executes valid handlers, rejects invalid args and tracks mutations", async () => {
+  const calls = [
+    { id: "c1", function: { name: "add_title", arguments: JSON.stringify({ text: "Hola" }) } },
+    { id: "c2", function: { name: "split_clip", arguments: JSON.stringify({ time: -5 }) } },
+    { id: "c3", function: { name: "seek", arguments: JSON.stringify({ time: 1.5 }) } },
+  ];
+  const seen = [];
+  const { results: out, anyMutated } = await dispatchToolCalls(calls, {
+    add_title: async (args) => { seen.push(args.text); return { ok: true, mutated: true, summary: "added" }; },
+    seek: async (args) => ({ ok: true, mutated: false, summary: "seek " + args.time }),
+  });
+  assert.equal(anyMutated, true);
+  assert.deepEqual(seen, ["Hola"]);
+  assert.equal(out[0].ok, true);
+  assert.equal(out[1].ok, false);
+  assert.equal(out[2].ok, true);
+  assert.equal(out[2].mutated, false);
+});
+
+await checkAsync("callChatCompletions handles tool calls, unsupported-tools errors and auth errors", async () => {
+  let capturedHeaders = null;
+  const okRes = await callChatCompletions({
+    baseUrl: "https://example.test/v1",
+    model: "gpt-4o-mini",
+    apiKey: "sk-test",
+    messages: [{ role: "user", content: "hi" }],
+    fetchImpl: async (_url, init) => {
+      capturedHeaders = init.headers;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          choices: [{ message: { role: "assistant", content: "", tool_calls: [{ id: "1", function: { name: "seek", arguments: '{"time":1}' } }] } }],
+        }),
+      };
+    },
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(capturedHeaders.Authorization, "Bearer sk-test");
+  assert.equal(okRes.message.tool_calls.length, 1);
+
+  const noTools = await callChatCompletions({
+    baseUrl: "http://localhost:11434/v1",
+    model: "tiny",
+    messages: [{ role: "user", content: "hi" }],
+    fetchImpl: async () => ({
+      ok: false,
+      status: 400,
+      text: async () => JSON.stringify({ error: { message: "registry.ollama.ai/tiny does not support tools" } }),
+    }),
+  });
+  assert.equal(noTools.ok, false);
+  assert.equal(noTools.code, "tools_unsupported");
+
+  const authFail = await callChatCompletions({
+    baseUrl: "https://example.test/v1",
+    model: "gpt-4o-mini",
+    messages: [{ role: "user", content: "hi" }],
+    fetchImpl: async () => ({ ok: false, status: 401, text: async () => JSON.stringify({ error: { message: "Invalid key" } }) }),
+  });
+  assert.equal(authFail.ok, false);
+  assert.equal(authFail.code, "auth_error");
+});
+
 const failures = results.filter((item) => !item.passed);
 for (const item of results) console.log((item.passed ? "PASS " : "FAIL ") + item.name);
 if (failures.length) {

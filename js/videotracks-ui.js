@@ -486,5 +486,46 @@ export function createVideoTracks(api) {
       return c ? { width: c.width || 1280, height: c.height || 720 } : null;
     },
     trackCount: () => trackCount,
+    deleteClipById: (id) => {
+      const idx = clips.findIndex((c) => c.id === id);
+      if (idx < 0) return false;
+      clips.splice(idx, 1);
+      if (selectedId === id) selectedId = null;
+      syncPlayers();
+      api.refresh?.();
+      return true;
+    },
+    trimClipById: (id, trimStart, trimEnd) => {
+      const clip = clips.find((c) => c.id === id);
+      if (!clip) return null;
+      const next = clampOverlayTrim(clip.duration, trimStart ?? clip.trimStart, trimEnd ?? clip.trimEnd);
+      clip.trimStart = next.trimStart;
+      clip.trimEnd = next.trimEnd;
+      api.refresh?.();
+      return next;
+    },
+    moveClipById: (id, start, targetTrack) => {
+      const clip = clips.find((c) => c.id === id);
+      if (!clip) return false;
+      if (start != null) clip.start = Math.max(0, Number(start) || 0);
+      if (targetTrack != null && targetTrack >= 2 && targetTrack <= MAX_VIDEO_TRACKS) {
+        if (targetTrack > trackCount) trackCount = targetTrack;
+        clip.track = targetTrack;
+      }
+      api.refresh?.();
+      return true;
+    },
+    getSummary: () => ({
+      trackCount,
+      clips: clips.map((c) => ({
+        id: c.id,
+        track: c.track,
+        name: c.name || ("overlay-" + c.id),
+        start: Number(c.start.toFixed(3)),
+        duration: Number(overlayClipLength(c).toFixed(3)),
+        trimStart: Number(c.trimStart.toFixed(3)),
+        trimEnd: Number(c.trimEnd.toFixed(3)),
+      })),
+    }),
   };
 }
