@@ -1322,7 +1322,7 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
 .move-track-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 6px; }
 .move-track-row select { background: #1c1c1c; color: #eee; border: 1px solid #3a3a3a; border-radius: 2px; padding: 2px 4px; font-size: 11px; }
 @media (min-width: 981px) {
-  body.nle .timeline-toolbar { flex-wrap: nowrap; overflow-x: auto; }
+  body.nle .timeline-toolbar { flex-wrap: wrap; overflow-x: visible; }
   body.nle .timeline-toolbar > * { flex-shrink: 0; }
   body.multitrack .workspace { grid-template-rows: minmax(0, 0.8fr) minmax(300px, 1.2fr); }
   body.multitrack .timeline-dock .eyebrow { display: none; }

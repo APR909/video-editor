@@ -1212,7 +1212,7 @@ test.describe("editor polish", () => {
     expect(g).toBeGreaterThan(bl + 80);
 
     // Exclusive selection: overlay selected, then V1 selected, Delete removes V1 only.
-    await page.click("[data-overlay-video-id]");
+    await page.locator("[data-overlay-video-id]").click({ position: { x: 8, y: 8 } });
     await page.click("#clip-list .clip-row");
     await page.evaluate(() => document.activeElement.blur());
     await page.keyboard.press("Delete");
@@ -1302,5 +1302,46 @@ test.describe("editor polish", () => {
     const unhandled = await page.evaluate(() => window.__unhandled || []);
     expect(unhandled, unhandled.join("\n")).toEqual([]);
     expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  test("split leaves V1 alone while an overlay is selected, and the toolbar timecode stays visible at 1280px", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA);
+    await page.click("#btn-add-video-track");
+    await page.setInputFiles("#overlay-video-input", sampleB);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+    await page.evaluate(() => { const s = document.getElementById("seek"); s.value = "1"; s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true })); });
+    await page.locator("[data-overlay-video-id]").click({ position: { x: 8, y: 8 } });
+    await page.keyboard.press("b");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+    await page.locator("#clip-list .clip-row").click({ position: { x: 8, y: 8 } });
+    await page.keyboard.press("b");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+
+    const layout = await page.evaluate(() => {
+      const tc = document.getElementById("timeline-tc");
+      const total = document.querySelector(".timeline-toolbar .total-duration");
+      const tb = document.querySelector(".timeline-toolbar").getBoundingClientRect();
+      const a = tc.getBoundingClientRect();
+      const b = total.getBoundingClientRect();
+      return { text: tc.textContent, tcRight: a.right, totalRight: b.right, tbRight: tb.right, scroll: tc.scrollWidth, client: tc.clientWidth };
+    });
+    expect(layout.text).toMatch(/^\d{2}:\d{2}:\d{2}:\d{2}$/);
+    expect(layout.tcRight).toBeLessThanOrEqual(layout.tbRight + 1);
+    expect(layout.totalRight).toBeLessThanOrEqual(layout.tbRight + 1);
+    expect(layout.scroll).toBeLessThanOrEqual(layout.client + 1);
+  });
+
+  test("export rounds odd source dimensions down to even", async ({ page }, testInfo) => {
+    test.setTimeout(120000);
+    const odd = testInfo.outputPath("odd.mp4");
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "testsrc=size=321x181:rate=20:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv444p", odd], { stdio: "ignore" });
+    await page.goto("/?lang=es");
+    await loadClip(page, odd);
+    const out = testInfo.outputPath("odd-export.mp4");
+    await exportFile(page, "#btn-export", out);
+    const dims = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", out]).toString().trim();
+    expect(dims).toBe("320,180");
   });
 });

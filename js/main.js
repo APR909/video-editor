@@ -1161,6 +1161,7 @@ async function resumePlayback() {
 
 function splitAtPlayhead() {
   if (!clips.length) return;
+  if (!v1SelectionActive || videoTracks?.hasSelection() || audioTrack?.hasSelection()) return;
   const time = currentPlayheadTime();
   const { index, localTime } = globalTimeToClip(time);
   const clip = clips[index];
@@ -2001,8 +2002,9 @@ async function startExport(requestedFormat) {
     throwIfAborted(signal);
 
     const firstDim = clips[0] || videoTracks?.firstDimensions() || { width: 1280, height: 720 };
-    const outWidth = firstDim.width;
-    const outHeight = firstDim.height;
+    const evenDim = (n) => Math.max(2, Math.floor((Number(n) || 0) / 2) * 2);
+    const outWidth = evenDim(firstDim.width);
+    const outHeight = evenDim(firstDim.height);
     const exportCanvas = document.createElement("canvas");
     exportCanvas.width = outWidth;
     exportCanvas.height = outHeight;
