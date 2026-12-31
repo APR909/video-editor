@@ -1,6 +1,9 @@
+import { defaultOverlayTransform, overlayClipLength, clampOverlayTrim, overlayTimelineDuration, activeOverlaysAt } from "../js/videotracks.js";
+import { processVoiceIsolation, voiceFilterParams } from "../js/voice.js";
 import assert from "node:assert/strict";
 import { STRINGS, translate } from "../js/i18n.js";
 import { isAudioFile, audioTrackClipGain, trackGain, clampAudioTrim, mixAudioClips } from "../js/audiotrack.js";
+import { defaultColorGrade, isColorGradeNeutral, evalCurve, buildColorGradeLuts, applyColorGradeLuts } from "../js/colorgrade.js";
 import { buildAvi, estimateFps, resampleFrames } from "../js/avi.js";
 import {
   clampTrim,
@@ -288,6 +291,74 @@ check("A2 clips mix into the output at their timeline position and are cut at th
   const muted = [new Float32Array(sr * 3)];
   mixAudioClips(muted, sr, [{ start: 0, trimStart: 0, trimEnd: 2, volume: 1, fadeIn: 0, fadeOut: 0, buffer }], 0);
   assert.ok(muted[0].every((v) => v === 0));
+});
+
+check("color wheels and curves skip work when neutral and shift channels when edited", () => {
+  const neutral = defaultColorGrade();
+  assert.equal(isColorGradeNeutral(neutral), true);
+  assert.equal(buildColorGradeLuts(neutral), null);
+
+  const warm = defaultColorGrade();
+  warm.wheels.gain = { x: 0.8, y: 0, luma: 0 };
+  const luts = buildColorGradeLuts(warm);
+  assert.ok(luts);
+  const px = new Uint8ClampedArray([128, 128, 128, 255]);
+  applyColorGradeLuts(px, luts);
+  assert.ok(px[0] > px[1] && px[0] > px[2], "red channel should rise on +x gain wheel");
+
+  const curved = defaultColorGrade();
+  curved.curves.master = [{ x: 0, y: 0 }, { x: 0.5, y: 0.8 }, { x: 1, y: 1 }];
+  assert.ok(evalCurve(curved.curves.master, 0.5) > 0.78);
+  const cLuts = buildColorGradeLuts(curved);
+  assert.ok(cLuts.r[128] > 180 && cLuts.g[128] > 180 && cLuts.b[128] > 180);
+});
+
+
+check("voice isolation DSP cuts low rumble and high hiss while preserving speech band", () => {
+  const sr = 44100;
+  const n = sr;
+  const rms = (arr) => {
+    let s = 0;
+    for (let i = Math.floor(arr.length * 0.2); i < arr.length; i++) s += arr[i] * arr[i];
+    return Math.sqrt(s / (arr.length * 0.8));
+  };
+  const sine = (hz, amp = 0.5) => {
+    const a = new Float32Array(n);
+    for (let i = 0; i < n; i++) a[i] = amp * Math.sin((2 * Math.PI * hz * i) / sr);
+    return a;
+  };
+  const hum = sine(50, 0.5);
+  const voice = sine(1000, 0.5);
+  const hiss = sine(12000, 0.5);
+  const quietNoise = sine(1000, 0.01);
+  const humBefore = rms(hum), voiceBefore = rms(voice), hissBefore = rms(hiss), quietBefore = rms(quietNoise);
+  processVoiceIsolation([hum], sr, 0.9);
+  processVoiceIsolation([voice], sr, 0.9);
+  processVoiceIsolation([hiss], sr, 0.9);
+  processVoiceIsolation([quietNoise], sr, 0.9);
+  assert.ok(rms(hum) < humBefore * 0.35, "50 Hz rumble should drop sharply");
+  assert.ok(rms(hiss) < hissBefore * 0.35, "12 kHz hiss should drop sharply");
+  assert.ok(rms(voice) > voiceBefore * 0.85, "1 kHz speech band should remain strong");
+  assert.ok(rms(quietNoise) < quietBefore * 0.45, "quiet noise floor should be gated");
+  assert.equal(voiceFilterParams(false, 1).active, false);
+});
+
+
+check("overlay video track helpers order V2-V4 bottom-to-top and extend timeline duration", () => {
+  const tf = defaultOverlayTransform();
+  assert.equal(tf.scale, 0.5);
+  const ovs = [
+    { id: 1, track: 4, start: 1, trimStart: 0, trimEnd: 3 },
+    { id: 2, track: 2, start: 0.5, trimStart: 0, trimEnd: 2.5 },
+    { id: 3, track: 3, start: 1.5, trimStart: 0.5, trimEnd: 4.5 },
+  ];
+  assert.equal(overlayClipLength(ovs[2]), 4);
+  assert.equal(overlayTimelineDuration(ovs, 4), 5.5);
+  assert.equal(overlayTimelineDuration(ovs, 2), 3);
+  const at2 = activeOverlaysAt(ovs, 2, 4);
+  assert.deepEqual(at2.map((x) => x.clip.track), [2, 3, 4]);
+  assert.equal(at2[1].localTime, 1);
+  assert.deepEqual(clampOverlayTrim(5, 4.98, 2), { trimStart: 4.95, trimEnd: 5 });
 });
 
 const failures = results.filter((item) => !item.passed);

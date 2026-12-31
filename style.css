@@ -1272,3 +1272,61 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
 .a2-inspector-name { margin: 0; font-size: 11px; color: #ddd; overflow-wrap: anywhere; }
 .audio-inspector .editor-control { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .audio-inspector input[type="number"] { width: 80px; }
+
+/* ---------- color wheels and RGB curves ---------- */
+.color-wheels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-bottom: 10px; }
+.wheel-card { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 4px; background: #18181b; border: 1px solid #2b2b30; border-radius: 4px; }
+.wheel-head { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 0 2px; }
+.wheel-reset { background: transparent; border: 1px solid #3a3a40; color: #bbb; border-radius: 3px; padding: 0 5px; font-size: 11px; line-height: 1.4; cursor: pointer; }
+.wheel-reset:hover { color: #fff; border-color: #666; }
+.wheel-canvas { width: 72px; height: 72px; cursor: crosshair; touch-action: none; display: block; }
+.wheel-luma { width: 100%; margin: 0; }
+.curve-head { display: flex; align-items: center; justify-content: space-between; margin-top: 4px; }
+.curve-head .fx-subtitle { margin: 0; }
+.curve-tabs { display: flex; gap: 4px; margin: 6px 0; }
+.curve-tab { flex: 1; background: #242429; border: 1px solid #36363d; color: #ccc; font-size: 11px; padding: 3px 0; border-radius: 3px; cursor: pointer; }
+.curve-tab.is-active { background: #3b3b44; color: #fff; border-color: #888; }
+.curve-tab-r.is-active { border-color: #ff5c5c; color: #ff8a8a; }
+.curve-tab-g.is-active { border-color: #57d97a; color: #8ff0a8; }
+.curve-tab-b.is-active { border-color: #5aa9ff; color: #96c8ff; }
+.curve-canvas { width: 100%; max-width: 240px; height: auto; aspect-ratio: 220 / 150; border: 1px solid #2e2e34; border-radius: 4px; cursor: crosshair; touch-action: none; display: block; }
+
+/* ---------- Voice isolation (DSP) controls ---------- */
+.mixer-voice { padding: 2px 6px; font-size: 10px; }
+.mixer-voice.is-on { background: #1f5c6b; color: #fff; border-color: #39a0b8; }
+.mixer-track .mixer-voice-range { width: 64px; }
+.mixer-track .mixer-voice-range:disabled { opacity: 0.35; }
+.mixer-dsp-note { font-size: 10px; color: #7a8594; margin-left: auto; }
+
+/* ---------- Multitrack V1-V4 / A1-A4 ---------- */
+.track-heads { width: 42px; }
+.track-heads-group, .track-lanes-group { display: flex; flex-direction: column; flex: none; }
+.tracks { align-items: flex-start; overflow-y: auto; }
+.track-canvas { height: auto; min-height: 100%; }
+.track-head-vx { height: 42px; gap: 3px; justify-content: space-between; padding: 0 3px; }
+.track-head-a2 { gap: 3px; justify-content: space-between; padding: 0 3px; }
+.track-head-add { width: 15px; height: 15px; padding: 0; border: 1px solid #444; background: #2d2d2d; color: #ddd; border-radius: 2px; font-size: 11px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.track-head-add:hover { background: #3d5a73; border-color: #6ea8d8; color: #fff; }
+.video-overlay-lane { position: relative; height: 42px; flex: none; overflow: hidden; background: #1d1a26; border-bottom: 1px solid #111; }
+.vx-clip { position: absolute; top: 3px; bottom: 3px; overflow: hidden; background: #3c2b59; border: 1px solid #6b5299; border-radius: 2px; cursor: grab; touch-action: none; display: flex; align-items: center; padding: 0 5px; }
+.vx-clip.is-selected { border-color: #f0f0f0; box-shadow: inset 0 0 0 1px #f0f0f0; }
+.vx-name { font-size: 10px; color: #f0e8ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.audio-inspector select { background: #1c1c1c; color: #eee; border: 1px solid #3a3a3a; border-radius: 2px; padding: 2px 4px; font-size: 11px; }
+
+/* ---------- review fixes: compact multitrack layout ---------- */
+.video-overlay-lane { height: 30px; }
+.track-head-vx { height: 30px; }
+.audio-track-lane, .track-head-a2 { height: 30px; }
+.mixer-track .mixer-voice-range[hidden] { display: none; }
+.track-mixer { gap: 3px 12px; padding: 2px 0; }
+.move-track-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 6px; }
+.move-track-row select { background: #1c1c1c; color: #eee; border: 1px solid #3a3a3a; border-radius: 2px; padding: 2px 4px; font-size: 11px; }
+@media (min-width: 981px) {
+  body.nle .timeline-toolbar { flex-wrap: wrap; overflow-x: visible; }
+  body.nle .timeline-toolbar > * { flex-shrink: 0; }
+  body.multitrack .workspace { grid-template-rows: minmax(0, 0.8fr) minmax(300px, 1.2fr); }
+  body.multitrack .timeline-dock .eyebrow { display: none; }
+}
+@media (max-width: 980px) {
+  body.multitrack .tracks { max-height: 62vh; }
+}

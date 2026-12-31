@@ -133,6 +133,7 @@
         <span class="dock-title" data-i18n="layout.inspector">Inspector</span>
       </div>
       <div id="clip-inspector" class="clip-inspector hidden"></div>
+      <div id="overlay-video-inspector" class="audio-inspector hidden"></div>
       <div id="audio-inspector" class="audio-inspector hidden"></div>
       <p id="inspector-empty" class="inspector-empty" data-i18n="inspector.empty">Selecciona un clip en la línea de tiempo para ajustar su velocidad, recorte, volumen y fundidos.</p>
 
@@ -199,6 +200,21 @@
           <p class="field-error hidden" id="lut-error" role="alert"></p>
           <div class="lib-list" id="lut-library"></div>
         </div>
+
+        <h3 class="fx-subtitle" data-i18n="grade.wheels">Ruedas de color</h3>
+        <div id="color-wheels" class="color-wheels"></div>
+
+        <div class="curve-head">
+          <h3 class="fx-subtitle" data-i18n="grade.curves">Curvas</h3>
+          <button type="button" id="btn-curve-reset" class="wheel-reset" data-i18n-title="grade.resetCurve" title="Restablecer curva" data-i18n-aria="grade.resetCurve" aria-label="Restablecer curva">↺</button>
+        </div>
+        <div id="curve-tabs" class="curve-tabs" role="group" data-i18n-aria="grade.curves" aria-label="Curvas">
+          <button type="button" class="curve-tab is-active" data-curve-ch="master" aria-pressed="true">RGB</button>
+          <button type="button" class="curve-tab curve-tab-r" data-curve-ch="r" aria-pressed="false">R</button>
+          <button type="button" class="curve-tab curve-tab-g" data-curve-ch="g" aria-pressed="false">G</button>
+          <button type="button" class="curve-tab curve-tab-b" data-curve-ch="b" aria-pressed="false">B</button>
+        </div>
+        <canvas id="curve-canvas" class="curve-canvas" width="220" height="150" data-i18n-aria="grade.curveCanvas" aria-label="Editor de curvas RGB"></canvas>
       </section>
 
       <section class="inspector-block hidden" id="clip-effects-block">
@@ -271,6 +287,12 @@
         <span class="toolbar-sep" aria-hidden="true"></span>
         <button id="btn-snap" class="btn-secondary" type="button" aria-pressed="true" data-i18n="timeline.snap" data-i18n-title="tip.snap" title="Imán: el cabezal se pega a los bordes de los clips (N)">Imán</button>
         <span class="toolbar-sep" aria-hidden="true"></span>
+        <button id="btn-add-video-track" class="btn-secondary" type="button" data-i18n="tracks.addVideo">+ Vídeo</button>
+        <button id="btn-remove-video-track" class="btn-secondary" type="button" data-i18n="tracks.removeVideo" disabled>− Vídeo</button>
+        <button id="btn-add-audio-track" class="btn-secondary" type="button" data-i18n="tracks.addAudio">+ Audio</button>
+        <button id="btn-remove-audio-track" class="btn-secondary" type="button" data-i18n="tracks.removeAudio">− Audio</button>
+        <input type="file" id="overlay-video-input" accept="video/*" multiple hidden>
+        <span class="toolbar-sep" aria-hidden="true"></span>
         <button id="btn-zoom-out" class="btn-secondary btn-zoom" type="button" data-i18n-aria="timeline.zoomOut" aria-label="Alejar la línea de tiempo" data-i18n-title="tip.zoomOut" title="Alejar (−)">−</button>
         <input id="timeline-zoom" class="timeline-zoom" type="range" min="1" max="8" step="0.25" value="1" data-i18n-aria="timeline.zoom" aria-label="Zoom de la línea de tiempo">
         <button id="btn-zoom-in" class="btn-secondary btn-zoom" type="button" data-i18n-aria="timeline.zoomIn" aria-label="Acercar la línea de tiempo" data-i18n-title="tip.zoomIn" title="Acercar (+)">+</button>
@@ -285,18 +307,20 @@
       <div id="track-mixer" class="track-mixer"></div>
       <div class="ruler" id="timeline-ruler"><div class="ruler-inner" id="ruler-inner"></div></div>
       <div class="tracks">
-        <div class="track-heads" aria-hidden="true">
-          <div class="track-head track-head-v2">V2</div>
+        <div class="track-heads" id="track-heads">
+          <div class="track-head track-head-v2" data-i18n-title="tracks.titles" title="Títulos">T</div>
+          <div id="video-track-heads" class="track-heads-group"></div>
           <div class="track-head track-head-v1">V1</div>
           <div class="track-head track-head-a1">A1</div>
-          <div class="track-head track-head-a2">A2</div>
+          <div id="audio-track-heads" class="track-heads-group"></div>
         </div>
         <div class="track-body" id="track-body">
           <div class="track-canvas" id="track-canvas">
             <div class="track-lane lane-v2" id="title-lane"></div>
+            <div id="video-overlay-lanes" class="track-lanes-group"></div>
             <div id="clip-list" class="clip-list"></div>
             <div id="audio-lane" class="audio-lane"></div>
-            <div id="audio-track-lane" class="audio-track-lane" aria-label="A2"></div>
+            <div id="audio-extra-lanes" class="track-lanes-group"></div>
             <div class="playhead" id="timeline-playhead" aria-hidden="true"></div>
           </div>
           <p class="timeline-empty" id="timeline-empty" data-i18n="timeline.empty">Aún no hay clips. Importa vídeos desde Medios.</p>

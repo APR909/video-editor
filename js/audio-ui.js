@@ -1,26 +1,47 @@
-// Independent audio track (A2): import, timeline lane, clip controls, track mixing and preview playback.
+// Multi-track audio (A1-A4): A1 is V1's audio; A2-A4 are independent free audio tracks.
 // Bound to the editor through a small API so main.js keeps ownership of history and export.
 import {
   isAudioFile, clamp01, audioClipLength, audioTrackClipGain, trackGain, clampAudioTrim, MAX_AUDIO_BYTES,
 } from "./audiotrack.js";
+import { clampStrength, syncMediaVoiceFilter } from "./voice.js";
+
+const MAX_AUDIO_TRACKS = 4;
+const ALL_KEYS = ["a1", "a2", "a3", "a4"];
+
+function defaultTrackState() {
+  return { volume: 1, muted: false, voiceIsolation: false, voiceStrength: 0.7 };
+}
 
 export function createAudioTrack(api) {
   const t = (key, vars) => api.t(key, vars);
-  let media = [];  // { id, name, duration, url, peaks, buffer: { sampleRate, length, channels } }
-  let clips = [];  // { id, mediaId, start, trimStart, trimEnd, volume, fadeIn, fadeOut }
-  let tracks = { a1: { volume: 1, muted: false }, a2: { volume: 1, muted: false } };
+  let trackCount = 2; // 1 = A1 only, 2 = A1+A2 (default), up to 4 (A1..A4)
+  let media = [];     // { id, name, duration, url, peaks, buffer: { sampleRate, length, channels } }
+  let clips = [];     // { id, track: "a2"|"a3"|"a4", mediaId, start, trimStart, trimEnd, volume, fadeIn, fadeOut }
+  let tracks = {
+    a1: defaultTrackState(),
+    a2: defaultTrackState(),
+    a3: defaultTrackState(),
+    a4: defaultTrackState(),
+  };
   let nextMediaId = 1;
   let nextClipId = 1;
   let selectedId = null;
+  let pendingImportTrack = "a2";
+  let scrollToTrack = null;
   const players = new Map(); // clip id -> HTMLAudioElement
 
-  const lane = document.getElementById("audio-track-lane");
+  const headsWrap = document.getElementById("audio-track-heads");
+  const lanesWrap = document.getElementById("audio-extra-lanes");
   const fileInput = document.getElementById("audio-input");
   const addButton = document.getElementById("btn-add-audio");
+  const addTrackBtn = document.getElementById("btn-add-audio-track");
+  const removeTrackBtn = document.getElementById("btn-remove-audio-track");
   const errorEl = document.getElementById("audio-error");
   const mixer = document.getElementById("track-mixer");
   const inspector = document.getElementById("audio-inspector");
 
+  const activeKeys = () => ALL_KEYS.slice(0, trackCount);
+  const extraKeys = () => ALL_KEYS.slice(1, trackCount);
   const mediaOf = (clip) => media.find((m) => m.id === clip.mediaId);
   const selected = () => clips.find((c) => c.id === selectedId) || null;
 
@@ -31,19 +52,25 @@ export function createAudioTrack(api) {
   }
 
   function snapshot() {
+    const tSnap = {};
+    for (const k of ALL_KEYS) tSnap[k] = { ...tracks[k] };
     return {
+      trackCount,
       media: media.map((m) => ({ ...m })),
       clips: clips.map((c) => ({ ...c })),
-      tracks: { a1: { ...tracks.a1 }, a2: { ...tracks.a2 } },
+      tracks: tSnap,
       nextMediaId, nextClipId, selectedId,
     };
   }
 
   function restore(snap) {
     if (!snap) return;
+    trackCount = Math.max(1, Math.min(MAX_AUDIO_TRACKS, snap.trackCount || 2));
     media = snap.media.map((m) => ({ ...m }));
-    clips = snap.clips.map((c) => ({ ...c }));
-    tracks = { a1: { ...snap.tracks.a1 }, a2: { ...snap.tracks.a2 } };
+    clips = snap.clips.map((c) => ({ track: "a2", ...c }));
+    const nextTracks = {};
+    for (const k of ALL_KEYS) nextTracks[k] = { ...defaultTrackState(), ...(snap.tracks?.[k] || {}) };
+    tracks = nextTracks;
     nextMediaId = snap.nextMediaId;
     nextClipId = snap.nextClipId;
     selectedId = clips.some((c) => c.id === snap.selectedId) ? snap.selectedId : null;
@@ -75,12 +102,17 @@ export function createAudioTrack(api) {
     return peaks;
   }
 
-  function nextStart() {
-    return clips.reduce((end, c) => Math.max(end, c.start + audioClipLength(c)), 0);
+  function nextStart(trackKey) {
+    return clips
+      .filter((c) => c.track === trackKey)
+      .reduce((end, c) => Math.max(end, c.start + audioClipLength(c)), 0);
   }
 
-  async function importFiles(files) {
+  async function importFiles(files, targetTrack = "a2") {
     showError("");
+    const targetIdx = ALL_KEYS.indexOf(targetTrack);
+    const key = targetIdx >= 1 ? targetTrack : "a2";
+    const neededCount = Math.max(2, ALL_KEYS.indexOf(key) + 1);
     for (const file of files) {
       if (!isAudioFile(file)) { showError("audio.notAudio"); continue; }
       if (file.size > MAX_AUDIO_BYTES) { showError("audio.tooBig"); continue; }
@@ -93,13 +125,35 @@ export function createAudioTrack(api) {
       }
       if (!buffer.duration || !Number.isFinite(buffer.duration)) { showError("audio.unreadable"); continue; }
       api.pushHistory();
+      if (trackCount < neededCount) trackCount = neededCount;
       const item = { id: nextMediaId++, name: file.name, duration: buffer.duration, url: URL.createObjectURL(file), peaks: peaksOf(buffer), buffer };
       media.push(item);
-      const clip = { id: nextClipId++, mediaId: item.id, start: nextStart(), trimStart: 0, trimEnd: buffer.duration, volume: 1, fadeIn: 0, fadeOut: 0 };
+      const clip = { id: nextClipId++, track: key, mediaId: item.id, start: nextStart(key), trimStart: 0, trimEnd: buffer.duration, volume: 1, fadeIn: 0, fadeOut: 0 };
       clips.push(clip);
       selectedId = clip.id;
       api.onSelectAudio();
     }
+    syncPlayers();
+    render();
+    api.refresh();
+  }
+
+  function addTrack() {
+    if (trackCount >= MAX_AUDIO_TRACKS) return;
+    api.pushHistory();
+    trackCount++;
+    scrollToTrack = ALL_KEYS[trackCount - 1];
+    render();
+    api.refresh();
+  }
+
+  function removeTrack() {
+    if (trackCount <= 1) return;
+    api.pushHistory();
+    const removedKey = ALL_KEYS[trackCount - 1];
+    trackCount--;
+    clips = clips.filter((c) => c.track !== removedKey);
+    if (selectedId && !clips.some((c) => c.id === selectedId)) selectedId = null;
     syncPlayers();
     render();
     api.refresh();
@@ -130,17 +184,23 @@ export function createAudioTrack(api) {
     players.forEach((el) => { if (!el.paused) el.pause(); });
   }
 
-  /** Keep A2 playback aligned with the timeline. Called from the play loop, seeks and pauses. */
   function syncPlayback(time, playing) {
     const videoEnd = api.videoDuration();
+    const allowed = new Set(extraKeys());
     for (const clip of clips) {
       const el = players.get(clip.id);
       if (!el) continue;
+      if (!allowed.has(clip.track)) {
+        if (!el.paused) el.pause();
+        continue;
+      }
+      const tr = tracks[clip.track] || tracks.a2;
       const len = audioClipLength(clip);
       const local = time - clip.start;
       const active = playing && local >= -0.02 && local < len && (videoEnd <= 0 || time < videoEnd);
-      const gain = audioTrackClipGain(clip, Math.max(clip.start, time)) * trackGain(tracks.a2);
+      const gain = audioTrackClipGain(clip, Math.max(clip.start, time)) * trackGain(tr);
       el.volume = Math.max(0, Math.min(1, gain));
+      syncMediaVoiceFilter(el, tr.voiceIsolation, tr.voiceStrength);
       if (!active) {
         if (!el.paused) el.pause();
         continue;
@@ -181,33 +241,7 @@ export function createAudioTrack(api) {
     }
   }
 
-  function renderLane() {
-    if (!lane) return;
-    lane.replaceChildren();
-    const dur = displayDuration();
-    for (const clip of clips) {
-      const m = mediaOf(clip);
-      const el = document.createElement("div");
-      el.className = "a2-clip" + (clip.id === selectedId ? " is-selected" : "");
-      el.dataset.audioId = String(clip.id);
-      if (dur > 0) {
-        el.style.left = (clip.start / dur) * 100 + "%";
-        el.style.width = Math.max(0.5, (audioClipLength(clip) / dur) * 100) + "%";
-      }
-      const canvas = document.createElement("canvas");
-      canvas.className = "a2-wave";
-      const label = document.createElement("span");
-      label.className = "a2-name";
-      label.textContent = m ? m.name : "";
-      el.append(canvas, label);
-      el.title = m ? m.name : "";
-      bindDrag(el, clip);
-      lane.appendChild(el);
-      requestAnimationFrame(() => drawWave(canvas, clip));
-    }
-  }
-
-  function bindDrag(el, clip) {
+  function bindDrag(el, lane, clip) {
     let startX = 0;
     let startValue = 0;
     let moved = false;
@@ -240,6 +274,86 @@ export function createAudioTrack(api) {
     };
     el.addEventListener("pointerup", finish);
     el.addEventListener("pointercancel", finish);
+  }
+
+  function renderLanes() {
+    if (!headsWrap || !lanesWrap) return;
+    headsWrap.replaceChildren();
+    lanesWrap.replaceChildren();
+    const dur = displayDuration();
+    for (const key of extraKeys()) {
+      const labelText = key.toUpperCase();
+      const head = document.createElement("div");
+      head.className = "track-head track-head-a2";
+      head.dataset.audioTrackHead = key;
+      const lbl = document.createElement("span");
+      lbl.textContent = labelText;
+      const addBtn = document.createElement("button");
+      addBtn.type = "button";
+      addBtn.className = "track-head-add";
+      addBtn.dataset.addAudioTrack = key;
+      addBtn.textContent = "+";
+      addBtn.title = t("tracks.addClipTo", { track: labelText });
+      addBtn.setAttribute("aria-label", t("tracks.addClipTo", { track: labelText }));
+      addBtn.addEventListener("click", () => {
+        pendingImportTrack = key;
+        fileInput?.click();
+      });
+      head.append(lbl, addBtn);
+      headsWrap.appendChild(head);
+
+      const lane = document.createElement("div");
+      lane.className = "audio-track-lane";
+      if (key === "a2") lane.id = "audio-track-lane";
+      lane.dataset.audioTrack = key;
+      lane.setAttribute("aria-label", labelText);
+      lane.addEventListener("dragover", (e) => {
+        if ([...(e.dataTransfer?.items || [])].some((i) => i.kind === "file")) e.preventDefault();
+      });
+      lane.addEventListener("drop", (e) => {
+        const audio = [...(e.dataTransfer?.files || [])].filter(isAudioFile);
+        if (!audio.length) return;
+        e.preventDefault();
+        e.stopPropagation();
+        importFiles(audio, key);
+      });
+
+      for (const clip of clips.filter((c) => c.track === key)) {
+        const m = mediaOf(clip);
+        const el = document.createElement("div");
+        el.className = "a2-clip" + (clip.id === selectedId ? " is-selected" : "");
+        el.dataset.audioId = String(clip.id);
+        if (dur > 0) {
+          el.style.left = (clip.start / dur) * 100 + "%";
+          el.style.width = Math.max(0.5, (audioClipLength(clip) / dur) * 100) + "%";
+        }
+        const canvas = document.createElement("canvas");
+        canvas.className = "a2-wave";
+        const label = document.createElement("span");
+        label.className = "a2-name";
+        label.textContent = m ? m.name : "";
+        el.append(canvas, label);
+        el.title = m ? m.name : "";
+        bindDrag(el, lane, clip);
+        lane.appendChild(el);
+        requestAnimationFrame(() => drawWave(canvas, clip));
+      }
+      lanesWrap.appendChild(lane);
+    }
+    if (scrollToTrack) {
+      const target = lanesWrap.querySelector('[data-audio-track="' + scrollToTrack + '"]');
+      scrollToTrack = null;
+      if (target) requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
+    }
+    if (addButton) {
+      const key = trackCount > 2 ? "audio.addMulti" : "audio.add";
+      if (addButton.dataset.i18n !== key) {
+        addButton.dataset.i18n = key;
+        addButton.textContent = t(key);
+      }
+    }
+    if (addTrackBtn) addTrackBtn.disabled = trackCount >= MAX_AUDIO_TRACKS;
+    if (removeTrackBtn) removeTrackBtn.disabled = trackCount <= 1;
   }
 
   function numberField(labelKey, value, min, max, step, onInput, onChange) {
@@ -282,6 +396,35 @@ export function createAudioTrack(api) {
     name.className = "a2-inspector-name";
     name.textContent = m ? m.name : "";
     inspector.append(title, name);
+
+    // Track selector (A2..A{trackCount})
+    if (extraKeys().length > 1) {
+      const trLabel = document.createElement("label");
+      trLabel.className = "editor-control";
+      const trCap = document.createElement("span");
+      trCap.className = "ctrl-label";
+      trCap.textContent = t("tracks.track");
+      const sel = document.createElement("select");
+      sel.id = "audio-clip-track";
+      sel.setAttribute("aria-label", t("tracks.track"));
+      for (const k of extraKeys()) {
+        const opt = document.createElement("option");
+        opt.value = k;
+        opt.textContent = k.toUpperCase();
+        if (k === clip.track) opt.selected = true;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener("change", () => {
+        api.pushHistory();
+        clip.track = sel.value;
+        render();
+        api.refresh();
+        syncPlayback(api.playhead(), api.isPlaying());
+      });
+      trLabel.append(trCap, sel);
+      inspector.appendChild(trLabel);
+    }
+
     const dur = m ? m.duration : clip.trimEnd;
     const len = audioClipLength(clip);
     const commit = () => api.commitGesture();
@@ -298,7 +441,7 @@ export function createAudioTrack(api) {
       const field = numberField(key, value, min, max, step, (n) => {
         gesture();
         apply(n);
-        renderLane();
+        renderLanes();
         syncPlayback(api.playhead(), api.isPlaying());
       }, commit);
       field.querySelector("input").addEventListener("focus", gesture);
@@ -328,7 +471,8 @@ export function createAudioTrack(api) {
   function renderMixer() {
     if (!mixer) return;
     mixer.replaceChildren();
-    for (const key of ["a1", "a2"]) {
+    for (const key of activeKeys()) {
+      const tr = tracks[key];
       const group = document.createElement("div");
       group.className = "mixer-track";
       const label = document.createElement("span");
@@ -339,63 +483,102 @@ export function createAudioTrack(api) {
       slider.min = "0";
       slider.max = "1";
       slider.step = "0.05";
-      slider.value = String(tracks[key].volume);
+      slider.value = String(tr.volume);
       slider.id = "track-" + key + "-volume";
       slider.setAttribute("aria-label", t("audio.trackVolume", { track: key.toUpperCase() }));
       api.trackGesture(slider);
       slider.addEventListener("input", () => {
-        tracks[key].volume = clamp01(slider.value);
+        tr.volume = clamp01(slider.value);
         api.applyVideoVolume();
         syncPlayback(api.playhead(), api.isPlaying());
       });
       slider.addEventListener("change", () => api.commitGesture());
       const mute = document.createElement("button");
       mute.type = "button";
-      mute.className = "btn-secondary mixer-mute" + (tracks[key].muted ? " is-on" : "");
+      mute.className = "btn-secondary mixer-mute" + (tr.muted ? " is-on" : "");
       mute.id = "track-" + key + "-mute";
       mute.textContent = t("audio.mute");
-      mute.setAttribute("aria-pressed", String(tracks[key].muted));
+      mute.setAttribute("aria-pressed", String(tr.muted));
       mute.addEventListener("click", () => {
         api.pushHistory();
-        tracks[key].muted = !tracks[key].muted;
+        tr.muted = !tr.muted;
         api.applyVideoVolume();
         renderMixer();
         syncPlayback(api.playhead(), api.isPlaying());
       });
-      group.append(label, slider, mute);
+      const voiceBtn = document.createElement("button");
+      voiceBtn.type = "button";
+      voiceBtn.className = "btn-secondary mixer-voice" + (tr.voiceIsolation ? " is-on" : "");
+      voiceBtn.id = "track-" + key + "-voice";
+      voiceBtn.textContent = t("audio.voice");
+      voiceBtn.title = t("audio.voiceHint");
+      voiceBtn.setAttribute("aria-pressed", String(Boolean(tr.voiceIsolation)));
+      voiceBtn.addEventListener("click", () => {
+        api.pushHistory();
+        tr.voiceIsolation = !tr.voiceIsolation;
+        api.applyVideoVolume();
+        renderMixer();
+        syncPlayback(api.playhead(), api.isPlaying());
+      });
+      const voiceRange = document.createElement("input");
+      voiceRange.type = "range";
+      voiceRange.className = "mixer-voice-range";
+      voiceRange.min = "0";
+      voiceRange.max = "1";
+      voiceRange.step = "0.05";
+      voiceRange.value = String(clampStrength(tr.voiceStrength, 0.7));
+      voiceRange.id = "track-" + key + "-voice-strength";
+      voiceRange.disabled = !tr.voiceIsolation;
+      voiceRange.hidden = !tr.voiceIsolation;
+      voiceRange.title = t("audio.voiceHint");
+      voiceRange.setAttribute("aria-label", t("audio.voiceStrength", { track: key.toUpperCase() }));
+      api.trackGesture(voiceRange);
+      voiceRange.addEventListener("input", () => {
+        tr.voiceStrength = clampStrength(voiceRange.value, 0.7);
+        api.applyVideoVolume();
+        syncPlayback(api.playhead(), api.isPlaying());
+      });
+      voiceRange.addEventListener("change", () => api.commitGesture());
+      group.append(label, slider, mute, voiceBtn, voiceRange);
       mixer.appendChild(group);
     }
+    const note = document.createElement("span");
+    note.className = "mixer-dsp-note";
+    note.textContent = t("audio.voiceHint");
+    mixer.appendChild(note);
   }
 
   function render() {
-    renderLane();
+    renderLanes();
     renderInspector();
     renderMixer();
   }
 
   function bindImport() {
-    addButton?.addEventListener("click", () => fileInput?.click());
+    addButton?.addEventListener("click", () => {
+      pendingImportTrack = "a2";
+      fileInput?.click();
+    });
+    addTrackBtn?.addEventListener("click", addTrack);
+    removeTrackBtn?.addEventListener("click", removeTrack);
     fileInput?.addEventListener("change", () => {
-      if (fileInput.files.length) importFiles([...fileInput.files]);
+      if (fileInput.files.length) importFiles([...fileInput.files], pendingImportTrack);
       fileInput.value = "";
     });
     const zone = document.getElementById("dropzone");
     zone?.addEventListener("drop", (e) => {
       const files = [...(e.dataTransfer?.files || [])].filter(isAudioFile);
-      if (files.length) importFiles(files);
+      if (files.length) importFiles(files, "a2");
     });
-    for (const target of [lane, document.getElementById("track-body")]) {
-      target?.addEventListener("dragover", (e) => {
-        if ([...(e.dataTransfer?.items || [])].some((i) => i.kind === "file")) e.preventDefault();
-      });
-      target?.addEventListener("drop", (e) => {
-        const files = [...(e.dataTransfer?.files || [])];
-        const audio = files.filter(isAudioFile);
-        if (!audio.length) return;
-        e.preventDefault();
-        importFiles(audio);
-      });
-    }
+    document.getElementById("track-body")?.addEventListener("drop", (e) => {
+      const files = [...(e.dataTransfer?.files || [])].filter(isAudioFile);
+      if (!files.length) return;
+      e.preventDefault();
+      importFiles(files, "a2");
+    });
+    document.getElementById("track-body")?.addEventListener("dragover", (e) => {
+      if ([...(e.dataTransfer?.items || [])].some((i) => i.kind === "file")) e.preventDefault();
+    });
   }
   bindImport();
 
@@ -410,7 +593,15 @@ export function createAudioTrack(api) {
     clearSelection: () => { selectedId = null; },
     a1Gain: () => trackGain(tracks.a1),
     a2Gain: () => trackGain(tracks.a2),
+    trackVoice: (key) => ({ enabled: Boolean(tracks[key]?.voiceIsolation), strength: clampStrength(tracks[key]?.voiceStrength, 0.7) }),
     exportClips: () => clips.map((c) => ({ ...c, buffer: mediaOf(c)?.buffer || null })),
+    exportTracks: () => extraKeys().map((key) => ({
+      key,
+      gain: trackGain(tracks[key]),
+      voice: { enabled: Boolean(tracks[key]?.voiceIsolation), strength: clampStrength(tracks[key]?.voiceStrength, 0.7) },
+      clips: clips.filter((c) => c.track === key).map((c) => ({ ...c, buffer: mediaOf(c)?.buffer || null })),
+    })),
     hasClips: () => clips.length > 0,
+    trackCount: () => trackCount,
   };
 }

@@ -970,4 +970,378 @@ test.describe("editor polish", () => {
 
     expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
   });
+
+  test("color wheels and RGB curves: change paused preview, undo, reset and export", async ({ page }, testInfo) => {
+    test.setTimeout(180000);
+    const errors = attachErrorGuards(page);
+    ensurePatternClip();
+    await page.goto("/?lang=es");
+    await loadClip(page, patternClip);
+    const before = await previewPixels(page);
+
+    // Drag the Gain wheel toward +x (reddish/warm highlights).
+    const wheel = page.locator("[data-wheel-canvas='gain']");
+    await wheel.scrollIntoViewIfNeeded();
+    const wb = await wheel.boundingBox();
+    await page.mouse.move(wb.x + wb.width / 2, wb.y + wb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(wb.x + wb.width - 4, wb.y + wb.height / 2, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeGreaterThan(0.06);
+
+    // Reset the wheel -> back to original.
+    await page.click("[data-wheel-reset='gain']");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeLessThan(0.01);
+
+    // Drag the RGB master curve up in the middle (brighter midtones).
+    const curve = page.locator("#curve-canvas");
+    await curve.scrollIntoViewIfNeeded();
+    const cb = await curve.boundingBox();
+    await page.mouse.move(cb.x + cb.width * 0.5, cb.y + cb.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(cb.x + cb.width * 0.5, cb.y + cb.height * 0.15, { steps: 3 });
+    await page.mouse.up();
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeGreaterThan(0.06);
+
+    // Undo restores original, redo reapplies curve.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeLessThan(0.01);
+    await page.keyboard.press("Control+Shift+z");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeGreaterThan(0.06);
+
+    // Export MP4 and AVI with the curve active and verify both differ from neutral.
+    const gradedMp4 = testInfo.outputPath("graded.mp4");
+    const gradedAvi = testInfo.outputPath("graded.avi");
+    await exportFile(page, "#btn-export", gradedMp4);
+    await exportFile(page, "#btn-export-avi", gradedAvi);
+    await page.click("#btn-curve-reset");
+    await expect.poll(async () => pixelDiff(before, await previewPixels(page))).toBeLessThan(0.01);
+    const plainMp4 = testInfo.outputPath("plain-grade.mp4");
+    await exportFile(page, "#btn-export", plainMp4);
+    expect(pixelDiff(frameStats(plainMp4), frameStats(gradedMp4))).toBeGreaterThan(0.06);
+    expect(pixelDiff(frameStats(plainMp4), frameStats(gradedAvi))).toBeGreaterThan(0.06);
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  test("voice isolation DSP: per-track toggle, strength, undo and quieter rumble in MP4 and AVI export", async ({ page }, testInfo) => {
+    test.setTimeout(180000);
+    const errors = attachErrorGuards(page);
+    const rumbleClip = testInfo.outputPath("rumble.mp4");
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "color=c=0x223344:s=320x180:d=1.5:r=20",
+      "-f", "lavfi", "-i", "sine=frequency=50:duration=1.5:sample_rate=44100",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", rumbleClip,
+    ], { stdio: "ignore" });
+    await page.goto("/?lang=es");
+    await loadClip(page, rumbleClip);
+
+    const rawMp4 = testInfo.outputPath("voice-raw.mp4");
+    await exportFile(page, "#btn-export", rawMp4);
+
+    // Enable voice isolation on A1 and crank strength to 1.0
+    await page.click("#track-a1-voice");
+    await expect(page.locator("#track-a1-voice")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#track-a1-voice-strength")).toBeEnabled();
+    await page.locator("#track-a1-voice-strength").fill("1");
+
+    const cleanMp4 = testInfo.outputPath("voice-clean.mp4");
+    const cleanAvi = testInfo.outputPath("voice-clean.avi");
+    await exportFile(page, "#btn-export", cleanMp4);
+    await exportFile(page, "#btn-export-avi", cleanAvi);
+
+    const rawLevel = toneLevel(audioPcm(rawMp4), 50, 0.3, 1.2);
+    expect(rawLevel).toBeGreaterThan(0.05);
+    expect(toneLevel(audioPcm(cleanMp4), 50, 0.3, 1.2)).toBeLessThan(rawLevel * 0.35);
+    expect(toneLevel(audioPcm(cleanAvi), 50, 0.3, 1.2)).toBeLessThan(rawLevel * 0.35);
+
+    // Undo disables voice isolation after reverting strength + toggle
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#track-a1-voice")).toHaveAttribute("aria-pressed", "false");
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  test("multitrack V1-V4 and A1-A4: add/remove tracks, PiP overlay compositing and A3 audio in MP4 and AVI", async ({ page }, testInfo) => {
+    test.setTimeout(240000);
+    const errors = attachErrorGuards(page);
+    ensureAudioFixtures();
+
+    const bgClip = testInfo.outputPath("bg-blue.mp4");
+    const pipClip = testInfo.outputPath("pip-green.mp4");
+    const a3Tone = testInfo.outputPath("a3-tone.wav");
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "color=c=0x1020d0:s=320x180:d=1.6:r=20",
+      "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=1.6",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", bgClip,
+    ], { stdio: "ignore" });
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "color=c=0x10e020:s=320x180:d=1.6:r=20",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", pipClip,
+    ], { stdio: "ignore" });
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "sine=frequency=700:duration=1.4:sample_rate=44100", a3Tone,
+    ], { stdio: "ignore" });
+
+    await page.goto("/?lang=es");
+    await loadClip(page, bgClip);
+
+    // Titles lane head is renamed to T (no clash with V2)
+    await expect(page.locator("#track-heads .track-head-v2")).toHaveText("T");
+
+    // Add video tracks up to V4 and audio tracks up to A4, check limits
+    await page.click("#btn-add-video-track"); // V2
+    await page.click("#btn-add-video-track"); // V3
+    await page.click("#btn-add-video-track"); // V4
+    await expect(page.locator("#btn-add-video-track")).toBeDisabled();
+    await expect(page.locator("[data-video-track]")).toHaveCount(3); // V4, V3, V2
+
+    await page.click("#btn-add-audio-track"); // A3
+    await page.click("#btn-add-audio-track"); // A4
+    await expect(page.locator("#btn-add-audio-track")).toBeDisabled();
+    await expect(page.locator("[data-audio-track]")).toHaveCount(3); // A2, A3, A4
+    await expect(page.locator("#track-a3-volume")).toBeVisible();
+    await expect(page.locator("#track-a4-volume")).toBeVisible();
+
+    // Remove V4 and A4, verify counts drop and undo restores
+    await page.click("#btn-remove-video-track");
+    await expect(page.locator("[data-video-track]")).toHaveCount(2);
+    await page.click("#btn-remove-audio-track");
+    await expect(page.locator("[data-audio-track]")).toHaveCount(2);
+
+    // Import bright-green overlay video onto V2 (via track head + input)
+    await page.click("[data-add-video-track='2']");
+    await page.setInputFiles("#overlay-video-input", pipClip);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+
+    const rgbAt = (px, w, h, fx, fy) => {
+      const i = (Math.floor(h * fy) * w + Math.floor(w * fx)) * 4;
+      return [px[i], px[i + 1], px[i + 2]];
+    };
+    const prevDim = await page.evaluate(() => {
+      const c = document.getElementById("preview-canvas");
+      return { w: c.width, h: c.height };
+    });
+    await expect.poll(async () => {
+      const px = await previewPixels(page);
+      const [, g, bl] = rgbAt(px, prevDim.w, prevDim.h, 0.7, 0.7);
+      return g - bl;
+    }).toBeGreaterThan(80);
+    const prevPx = await previewPixels(page);
+    const [, gBg, bBg] = rgbAt(prevPx, prevDim.w, prevDim.h, 0.1, 0.1);
+    expect(bBg).toBeGreaterThan(gBg + 80);
+
+    // Move the overlay clip from V2 to V3 via Inspector
+    await page.selectOption("#overlay-video-track-select", "3");
+    await expect(page.locator("[data-video-track='3'] [data-overlay-video-id]")).toHaveCount(1);
+
+    // Import 700 Hz audio clip onto A3 via track head + input
+    await page.click("[data-add-audio-track='a3']");
+    await page.setInputFiles("#audio-input", a3Tone);
+    await expect(page.locator("[data-audio-track='a3'] .a2-clip")).toHaveCount(1);
+
+    // Export both MP4 and AVI and verify PiP pixels AND A3 700 Hz tone
+    const outMp4 = testInfo.outputPath("multi.mp4");
+    const outAvi = testInfo.outputPath("multi.avi");
+    await exportFile(page, "#btn-export", outMp4);
+    await exportFile(page, "#btn-export-avi", outAvi);
+
+    for (const out of [outMp4, outAvi]) {
+      const st = frameStats(out);
+      const [, bgG, bgB] = rgbAt(st, 320, 180, 0.1, 0.1);
+      const [, pipG, pipB] = rgbAt(st, 320, 180, 0.7, 0.7);
+      expect(bgB).toBeGreaterThan(bgG + 80);
+      expect(pipG).toBeGreaterThan(pipB + 80);
+      expect(toneLevel(audioPcm(out), 700, 0.2, 1.1)).toBeGreaterThan(0.05);
+    }
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  test("overlay preview playback, tail beyond V1, overlay-only timeline, exclusive selection and tail export", async ({ page }, testInfo) => {
+    test.setTimeout(300000);
+    const errors = attachErrorGuards(page);
+    const bg = testInfo.outputPath("tail-bg.mp4");
+    const ov = testInfo.outputPath("tail-ov.mp4");
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "color=c=0x1020d0:s=320x180:d=1.5:r=20", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", bg], { stdio: "ignore" });
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "color=c=0x10e020:s=320x180:d=1.5:r=20", "-f", "lavfi", "-i", "color=c=0xe0d010:s=320x180:d=1.5:r=20", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "libx264", "-pix_fmt", "yuv420p", ov], { stdio: "ignore" });
+    const duration = (file) => parseFloat(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString());
+    const frameAt = (file, at) => {
+      const raw = execFileSync("ffmpeg", ["-v", "error", "-ss", String(at), "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 64 * 1024 * 1024 });
+      const px = [];
+      for (let i = 0; i < raw.length; i += 3) px.push(raw[i], raw[i + 1], raw[i + 2], 255);
+      return px;
+    };
+    const rgbAt = (px, w, h, fx, fy) => { const i = (Math.floor(h * fy) * w + Math.floor(w * fx)) * 4; return [px[i], px[i + 1], px[i + 2]]; };
+    const previewAt = async (fx, fy) => {
+      const d = await page.evaluate(() => { const c = document.getElementById("preview-canvas"); return { w: c.width, h: c.height }; });
+      return rgbAt(await previewPixels(page), d.w, d.h, fx, fy);
+    };
+    const seekTo = async (time) => {
+      await page.evaluate((v) => { const s = document.getElementById("seek"); s.value = String(v); s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true })); }, time);
+      await page.waitForTimeout(250);
+    };
+    const seekValue = () => page.evaluate(() => parseFloat(document.getElementById("seek").value));
+    const maxSeek = () => page.evaluate(() => window.__maxSeek || 0);
+    const overlayPaused = () => page.evaluate(() => [...document.querySelectorAll("video")].filter((v) => v.muted).every((v) => v.paused));
+
+    await page.goto("/?lang=es");
+    await loadClip(page, bg);
+    await page.click("#btn-add-video-track");
+    await page.click("[data-add-video-track='2']");
+    await page.setInputFiles("#overlay-video-input", ov);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+    await expect.poll(async () => parseFloat(await page.locator("#seek").getAttribute("max"))).toBeGreaterThan(2.9);
+
+    // Scrub past the end of V1: black background, overlay still drawn.
+    await seekTo(2.2);
+    expect(await seekValue()).toBeGreaterThan(2.1);
+    let [r, g, bl] = await previewAt(0.08, 0.08);
+    expect(r + g + bl).toBeLessThan(40);
+    [r, g, bl] = await previewAt(0.7, 0.7);
+    expect(r).toBeGreaterThan(150);
+    expect(g).toBeGreaterThan(bl + 80);
+
+    // Exclusive selection: overlay selected, then V1 selected, Delete removes V1 only.
+    await page.locator("[data-overlay-video-id]").click({ position: { x: 8, y: 8 } });
+    await page.click("#clip-list .clip-row");
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Delete");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(0);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+
+    // Overlay-only timeline: play, pause, seek.
+    await page.evaluate(() => document.getElementById("btn-play").click());
+    await expect.poll(seekValue, { timeout: 5000 }).toBeGreaterThan(0.4);
+    await page.evaluate(() => document.getElementById("btn-play").click());
+    const pausedAt = await seekValue();
+    await page.waitForTimeout(400);
+    expect(Math.abs((await seekValue()) - pausedAt)).toBeLessThan(0.1);
+    expect(await overlayPaused()).toBe(true);
+    await seekTo(1.0);
+    expect(await seekValue()).toBeGreaterThan(0.9);
+    [, g, bl] = await previewAt(0.7, 0.7);
+    expect(g).toBeGreaterThan(bl + 80);
+
+    // Overlay-only export (MP4 + AVI) covers the overlay duration.
+    const onlyMp4 = testInfo.outputPath("overlay-only.mp4");
+    const onlyAvi = testInfo.outputPath("overlay-only.avi");
+    await exportFile(page, "#btn-export", onlyMp4);
+    await exportFile(page, "#btn-export-avi", onlyAvi);
+    for (const out of [onlyMp4, onlyAvi]) {
+      expect(duration(out)).toBeGreaterThan(2.7);
+      const px = frameAt(out, 2.0);
+      const [, gg, bb] = rgbAt(px, 320, 180, 0.7, 0.7);
+      expect(gg).toBeGreaterThan(bb + 60);
+      const [br, bgc, bbl] = rgbAt(px, 320, 180, 0.08, 0.08);
+      expect(br + bgc + bbl).toBeLessThan(60);
+    }
+
+    // Move the overlay clip back to V1, then up to V2 again (reusing loaded media).
+    await page.click("[data-overlay-video-id]");
+    await page.click("#btn-overlay-to-v1");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(0);
+    await page.click("#clip-list .clip-row");
+    await page.selectOption("#btn-move-to-overlay", "2");
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(0);
+
+    // Undo three times reverts both moves and the V1 deletion.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+
+    // Playback from the start runs through V1 and continues into the tail, then stops and rewinds.
+    await seekTo(0);
+    await page.evaluate(() => document.getElementById("btn-play").click());
+    await page.evaluate(() => { window.__maxSeek = 0; const s = document.getElementById("seek"); setInterval(() => { window.__maxSeek = Math.max(window.__maxSeek, parseFloat(s.value) || 0); }, 50); });
+    await expect.poll(maxSeek, { timeout: 8000 }).toBeGreaterThan(2.0);
+    await page.evaluate(() => document.getElementById("btn-play").click());
+    expect(await seekValue()).toBeGreaterThan(1.6);
+    let rr;
+    [rr, g, bl] = await previewAt(0.7, 0.7);
+    expect(rr).toBeGreaterThan(150);
+    expect(g).toBeGreaterThan(bl + 60);
+    [r, g, bl] = await previewAt(0.08, 0.08);
+    expect(r + g + bl).toBeLessThan(50);
+    expect(await overlayPaused()).toBe(true);
+    await page.evaluate(() => document.getElementById("btn-play").click());
+    await expect.poll(seekValue, { timeout: 8000 }).toBeLessThan(0.1);
+    expect(await overlayPaused()).toBe(true);
+
+    // Tail export with V1 present: duration extends to the overlay end.
+    const tailMp4 = testInfo.outputPath("tail.mp4");
+    const tailAvi = testInfo.outputPath("tail.avi");
+    await exportFile(page, "#btn-export", tailMp4);
+    await exportFile(page, "#btn-export-avi", tailAvi);
+    for (const out of [tailMp4, tailAvi]) {
+      expect(duration(out)).toBeGreaterThan(2.7);
+      const early = frameAt(out, 0.5);
+      const [, , earlyB] = rgbAt(early, 320, 180, 0.08, 0.08);
+      expect(earlyB).toBeGreaterThan(120);
+      const late = frameAt(out, 2.3);
+      const [lr, lg, lb] = rgbAt(late, 320, 180, 0.08, 0.08);
+      expect(lr + lg + lb).toBeLessThan(60);
+      const [, lateG, lateB] = rgbAt(late, 320, 180, 0.7, 0.7);
+      expect(lateG).toBeGreaterThan(lateB + 60);
+    }
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  test("split leaves V1 alone while an overlay is selected, and the toolbar timecode stays visible at 1280px", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/?lang=es");
+    await loadClip(page, sampleA);
+    await page.click("#btn-add-video-track");
+    await page.setInputFiles("#overlay-video-input", sampleB);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+    await page.evaluate(() => { const s = document.getElementById("seek"); s.value = "1"; s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true })); });
+    await page.locator("[data-overlay-video-id]").click({ position: { x: 8, y: 8 } });
+    await page.keyboard.press("b");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+    await page.locator("#clip-list .clip-row").click({ position: { x: 8, y: 8 } });
+    await page.keyboard.press("b");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+
+    const layout = await page.evaluate(() => {
+      const tc = document.getElementById("timeline-tc");
+      const total = document.querySelector(".timeline-toolbar .total-duration");
+      const tb = document.querySelector(".timeline-toolbar").getBoundingClientRect();
+      const a = tc.getBoundingClientRect();
+      const b = total.getBoundingClientRect();
+      return { text: tc.textContent, tcRight: a.right, totalRight: b.right, tbRight: tb.right, scroll: tc.scrollWidth, client: tc.clientWidth };
+    });
+    expect(layout.text).toMatch(/^\d{2}:\d{2}:\d{2}:\d{2}$/);
+    expect(layout.tcRight).toBeLessThanOrEqual(layout.tbRight + 1);
+    expect(layout.totalRight).toBeLessThanOrEqual(layout.tbRight + 1);
+    expect(layout.scroll).toBeLessThanOrEqual(layout.client + 1);
+  });
+
+  test("export rounds odd source dimensions down to even", async ({ page }, testInfo) => {
+    test.setTimeout(120000);
+    const odd = testInfo.outputPath("odd.mp4");
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "testsrc=size=321x181:rate=20:duration=1", "-c:v", "libx264", "-pix_fmt", "yuv444p", odd], { stdio: "ignore" });
+    await page.goto("/?lang=es");
+    await loadClip(page, odd);
+    const out = testInfo.outputPath("odd-export.mp4");
+    await exportFile(page, "#btn-export", out);
+    const dims = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", out]).toString().trim();
+    expect(dims).toBe("320,180");
+  });
 });
