@@ -543,6 +543,13 @@ export function buildSystemPrompt(lang, projectSummary) {
     "Use the provided tools to apply edits directly to the timeline. Never claim an edit was applied unless you called a tool for it.",
     "Reference V1 clips by clipId or 1-based clipNumber from the project state below.",
     "If the user asks to increase/decrease brightness, contrast, or saturation without giving an exact number, use a sensible delta like +15 or -15.",
+    "Only pass arguments needed for the requested edit; omit other optional arguments so the editor uses its defaults.",
+    "When the user asks for an edit, call the tool yourself instead of explaining how to do it manually.",
+    "Examples:",
+    '- "sube el contraste" / "increase contrast" -> adjust_color {"contrastDelta": 15}',
+    '- "baja el brillo" / "decrease brightness" -> adjust_color {"brightnessDelta": -15}',
+    '- "baja el volumen de A2 a la mitad" -> set_track_audio with track "a2" and volume equal to half of the current volume of A2 (1 -> 0.5, 0.8 -> 0.4).',
+    '- "corta los silencios" / "remove silences" -> remove_silences {}',
     "Current project state (JSON):",
     JSON.stringify(projectSummary),
   ].join("\n");
