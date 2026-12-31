@@ -124,3 +124,9 @@ OLLAMA_ORIGINS="https://apr909.github.io,http://127.0.0.1:4173" ollama serve
 ```
 
 Cada turno del asistente se guarda como un único paso en el historial de deshacer (`Ctrl+Z` o el botón **Deshacer este turno** en el chat). La acción *corta los silencios* analiza de forma determinista el audio decodificado de los clips (umbral RMS en dBFS + duración mínima + margen) y recorta los huecos silenciosos en la línea de tiempo.
+
+## Croma (pantalla verde)
+
+Cada clip de vídeo (V1 o superpuesto en V2–V4) tiene en el Inspector un bloque **Croma (pantalla verde)**, distinto del efecto **Aberración cromática**. Al activarlo se puede elegir el color clave (por defecto verde puro `#00FF00`) con el selector de color o con **Elegir de la vista previa** (un clic en el lienzo; Esc cancela), y ajustar **Tolerancia**, **Suavizado de bordes** y **Supresión de derrame**. Los valores por defecto (tolerancia 40 %, suavizado 10 %, derrame 50 %) quitan una pantalla verde típica sin comerse la piel ni los blancos, grises y negros.
+
+En V2–V4 las zonas clave quedan transparentes y se ve la pista inferior. En V1 quedan negras. El resultado es el mismo en la vista previa pausada o en reproducción y en las exportaciones MP4 y AVI. El ajuste se guarda en el clip, entra en deshacer/rehacer y se conserva al dividir, duplicar, cortar silencios o mover el clip entre V1 y una pista superior. No hay guardado de proyecto en archivo: como el resto de ajustes del clip, vive en la sesión. El asistente IA acepta órdenes como *«pon croma verde en el clip de V2»* mediante la herramienta `chroma_key`.

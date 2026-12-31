@@ -170,5 +170,6 @@ export function applySilenceCutsToClip(clip, keptSegments, nextIdFn) {
     videoFadeOut: idx === valid.length - 1 ? (clip.videoFadeOut || 0) : 0,
     transform: clampTransform(clip.transform),
     effects: Array.isArray(clip.effects) ? clip.effects.map((fx) => ({ ...fx })) : [],
+    chromaKey: clip.chromaKey ? { ...clip.chromaKey } : null,
   }));
 }

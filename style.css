@@ -1512,3 +1512,20 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
   }
   body.nle.ai-open .timeline-toolbar > * { flex-shrink: 0; }
 }
+
+/* ---------- chroma key (green screen) ---------- */
+.chroma-key-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--nle-line, #333);
+}
+.chroma-toggle { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.chroma-color-row { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.chroma-color-label { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.chroma-color { width: 36px; height: 24px; padding: 0; border: 1px solid #444; background: none; }
+.chroma-pick { padding: 3px 8px; font-size: 11px; }
+.chroma-pick[aria-pressed="true"] { border-color: #d0a24a; color: #fff; }
+

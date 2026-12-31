@@ -1505,4 +1505,134 @@ test.describe("editor polish", () => {
     expect(errors.filter((e) => !e.includes("willReadFrequently") && !e.includes("status of 400")), errors.join("\n")).toEqual([]);
   });
 
+
+  test("chroma key: green screen overlay reveals V1 in preview, MP4 and AVI, undo works", async ({ page }, testInfo) => {
+    test.setTimeout(240000);
+    const errors = attachErrorGuards(page);
+    const bg = testInfo.outputPath("chroma-bg-blue.mp4");
+    const fg = testInfo.outputPath("chroma-green.mp4");
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "color=c=0x1030d0:s=320x180:d=2:r=20",
+      "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=2", "-shortest",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", bg,
+    ], { stdio: "ignore" });
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "color=c=0x00FF00:s=320x180:d=2:r=20,drawbox=x=120:y=60:w=80:h=60:color=red:t=fill",
+      "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=2", "-shortest",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", fg,
+    ], { stdio: "ignore" });
+
+    await page.goto("/?lang=es");
+    await loadClip(page, bg);
+    await page.click("#btn-add-video-track");
+    await page.click("[data-add-video-track='2']");
+    await page.setInputFiles("#overlay-video-input", fg);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+    await page.locator("[data-overlay-video-id]").click({ position: { x: 8, y: 8 } });
+
+    const setRange = async (sel, value) => {
+      await page.locator(sel).evaluate((el, v) => {
+        el.value = String(v);
+        el.dispatchEvent(new Event("input", { bubbles: true }));
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      }, value);
+    };
+    await setRange("#ov-vid-scale", 1);
+    await setRange("#ov-vid-x", 0);
+    await setRange("#ov-vid-y", 0);
+
+    const dims = () => page.evaluate(() => {
+      const c = document.getElementById("preview-canvas");
+      return { w: c.width, h: c.height };
+    });
+    const rgbAt = (px, w, h, fx, fy, stride = 4) => {
+      const i = (Math.floor(h * fy) * w + Math.floor(w * fx)) * stride;
+      return [px[i], px[i + 1], px[i + 2]];
+    };
+    const isBlue = ([r, g, b]) => b > 120 && b > r + 60 && b > g + 60;
+    const isGreen = ([r, g, b]) => g > 140 && g > r + 60 && g > b + 60;
+    const isRed = ([r, g, b]) => r > 140 && r > g + 60 && r > b + 60;
+
+    const d = await dims();
+    await expect.poll(async () => isGreen(rgbAt(await previewPixels(page), d.w, d.h, 0.1, 0.1))).toBe(true);
+    expect(isRed(rgbAt(await previewPixels(page), d.w, d.h, 0.5, 0.5))).toBe(true);
+
+    const chromaBox = page.locator(".chroma-key-controls").last();
+    await expect(chromaBox.locator(".chroma-enabled")).toBeVisible();
+    await chromaBox.locator(".chroma-enabled").check();
+    await expect(chromaBox.locator(".chroma-color")).toHaveValue("#00ff00");
+
+    await expect.poll(async () => isBlue(rgbAt(await previewPixels(page), d.w, d.h, 0.1, 0.1))).toBe(true);
+    const keyed = await previewPixels(page);
+    expect(isBlue(rgbAt(keyed, d.w, d.h, 0.9, 0.9))).toBe(true);
+    expect(isRed(rgbAt(keyed, d.w, d.h, 0.5, 0.5))).toBe(true);
+
+    // Playing preview uses the same keyed composite.
+    await page.click("#btn-play");
+    await page.waitForTimeout(400);
+    const playing = await previewPixels(page);
+    expect(isBlue(rgbAt(playing, d.w, d.h, 0.1, 0.1))).toBe(true);
+    expect(isRed(rgbAt(playing, d.w, d.h, 0.5, 0.5))).toBe(true);
+    await page.click("#btn-play");
+
+    // Undo disables the key; redo brings it back.
+    await page.click("#btn-undo");
+    await expect.poll(async () => isGreen(rgbAt(await previewPixels(page), d.w, d.h, 0.1, 0.1))).toBe(true);
+    await page.click("#btn-redo");
+    await expect.poll(async () => isBlue(rgbAt(await previewPixels(page), d.w, d.h, 0.1, 0.1))).toBe(true);
+
+    const outMp4 = testInfo.outputPath("chroma.mp4");
+    const outAvi = testInfo.outputPath("chroma.avi");
+    await exportFile(page, "#btn-export", outMp4);
+    await exportFile(page, "#btn-export-avi", outAvi);
+    for (const out of [outMp4, outAvi]) {
+      const raw = execFileSync("ffmpeg", ["-v", "error", "-ss", "0.5", "-i", out, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 64 * 1024 * 1024 });
+      const w = 320, h = 180;
+      expect(raw.length).toBe(w * h * 3);
+      const corner = rgbAt(raw, w, h, 0.1, 0.1, 3);
+      const other = rgbAt(raw, w, h, 0.9, 0.85, 3);
+      const center = rgbAt(raw, w, h, 0.5, 0.5, 3);
+      expect(isBlue(corner), out + " corner " + corner).toBe(true);
+      expect(isBlue(other), out + " other " + other).toBe(true);
+      expect(isRed(center), out + " center " + center).toBe(true);
+    }
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
+  test("chroma key on V1 turns keyed areas black", async ({ page }, testInfo) => {
+    test.setTimeout(120000);
+    const errors = attachErrorGuards(page);
+    const fg = testInfo.outputPath("chroma-v1-green.mp4");
+    execFileSync("ffmpeg", [
+      "-y", "-f", "lavfi", "-i", "color=c=0x00FF00:s=320x180:d=1.5:r=20,drawbox=x=120:y=60:w=80:h=60:color=red:t=fill",
+      "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo:d=2", "-shortest",
+      "-c:v", "libx264", "-pix_fmt", "yuv420p", fg,
+    ], { stdio: "ignore" });
+    await page.goto("/?lang=es");
+    await loadClip(page, fg);
+    const d = await page.evaluate(() => {
+      const c = document.getElementById("preview-canvas");
+      return { w: c.width, h: c.height };
+    });
+    const rgbAt = (px, fx, fy) => {
+      const i = (Math.floor(d.h * fy) * d.w + Math.floor(d.w * fx)) * 4;
+      return [px[i], px[i + 1], px[i + 2]];
+    };
+    await page.locator("#clip-list .clip-row").first().click();
+    const box = page.locator("#clip-inspector .chroma-key-controls, .chroma-key-controls").first();
+    await box.locator(".chroma-enabled").check();
+    await expect.poll(async () => {
+      const p = rgbAt(await previewPixels(page), 0.1, 0.1);
+      return p[0] + p[1] + p[2];
+    }).toBeLessThan(40);
+    const center = rgbAt(await previewPixels(page), 0.5, 0.5);
+    expect(center[0]).toBeGreaterThan(140);
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
+
 });

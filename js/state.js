@@ -4,6 +4,7 @@ import {
   clampTransitionType,
 } from "./logic.js";
 import { STORAGE_KEY, translate } from "./i18n.js";
+import { copyChromaKey } from "./chroma.js";
 import { afterTimelineMutation } from "./timeline.js";
 import { renderOverlays, renderLibrary } from "./library.js";
 
@@ -318,6 +319,7 @@ export function makeClip(media, trimStart, trimEnd) {
     videoFadeIn: 0, videoFadeOut: 0,
     transform: defaultTransform(),
     effects: [],
+    chromaKey: null,
   });
 }
 
@@ -343,6 +345,7 @@ export function snapshotState() {
       videoFadeOut: clip.videoFadeOut || 0,
       transform: clampTransform(clip.transform),
       effects: copyEffects(clip.effects),
+      chromaKey: copyChromaKey(clip.chromaKey),
     })),
     activeLutId: state.activeLutId,
     lutIntensity: state.lutIntensity,
@@ -369,7 +372,7 @@ export function snapshotState() {
 
 export function restoreState(snap) {
   state.historyLock = true;
-  state.clips = snap.clips.map((clip) => hydrateClip({ ...clip, transform: clampTransform(clip.transform) }));
+  state.clips = snap.clips.map((clip) => hydrateClip({ ...clip, transform: clampTransform(clip.transform), chromaKey: copyChromaKey(clip.chromaKey) }));
   state.overlays = snap.overlays.map((ov) => ({ ...ov }));
   if (snap.audio && state.audioTrack) state.audioTrack.restore(snap.audio);
   if (snap.videoTracks && state.videoTracks) state.videoTracks.restore(snap.videoTracks);
