@@ -1345,7 +1345,7 @@ test.describe("editor polish", () => {
     expect(dims).toBe("320,180");
   });
 
-  test("AI chat assistant: mock tool calls apply title + contrast + remove silences and undo in one step", async ({ page }) => {
+  test("AI chat assistant: mock tool calls apply title + contrast + remove silences and undo in one step", async ({ page }, testInfo) => {
     const errors = attachErrorGuards(page);
     const silenceClip = path.join(fixturesDir, "with-silences.mp4");
     if (!fs.existsSync(silenceClip)) {
@@ -1462,8 +1462,22 @@ test.describe("editor polish", () => {
     await expect(page.locator("#overlay-list .ov-text")).toHaveValue("Hola");
     await expect(page.locator("#filter-contrast")).toHaveValue("120");
 
-    // Single undo (in-chat button) reverts BOTH changes from the turn
-    await page.locator(".ai-undo-btn").last().click();
+    // The toolbar stays reachable while the AI panel is open
+    await expect(page.locator("#ai-panel")).toBeVisible();
+    if (testInfo.project.name === "mobile-chromium") {
+      const toolbar = await page.locator(".timeline-toolbar").boundingBox();
+      const panel = await page.locator("#ai-panel").boundingBox();
+      expect(toolbar.y).toBeGreaterThanOrEqual(0);
+      expect(toolbar.y + toolbar.height).toBeLessThanOrEqual(panel.y);
+      const hit = await page.locator("#btn-undo").evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return el === document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      });
+      expect(hit).toBe(true);
+      await page.screenshot({ path: testInfo.outputPath("mobile-undo-fixed.png") });
+    }
+    // Single undo reverts BOTH changes from the turn
+    await page.click("#btn-undo");
     await expect(page.locator("#overlay-list .overlay-row")).toHaveCount(0);
     await expect(page.locator("#filter-contrast")).toHaveValue("100");
 
@@ -1475,10 +1489,8 @@ test.describe("editor polish", () => {
     expect(afterSilenceDuration).toBeLessThan(2.8);
     expect(afterSilenceDuration).toBeGreaterThan(1.5);
 
-    // Close AI panel and use toolbar Undo to restore original single clip and duration
-    await page.click("#ai-close");
+    // Undo restores original single clip and duration
     await page.click("#btn-undo");
-    await page.click("#btn-toggle-ai");
     await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
     const restoredDuration = await page.evaluate(() => parseFloat(document.getElementById("seek").max));
     expect(restoredDuration).toBeGreaterThan(4.0);

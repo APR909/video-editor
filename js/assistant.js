@@ -173,7 +173,7 @@ export const TOOL_DEFINITIONS = [
     type: "function",
     function: {
       name: "adjust_color",
-      description: "Adjust global color/filter settings. Supports preset ('none','warm','cool','bw'), absolute values (brightness 50-150, contrast 50-150, saturate 0-200, hue -180..180, temperature -100..100, tint -100..100, vignette 0..100), or relative deltas (brightnessDelta, contrastDelta, saturateDelta).",
+      description: "Adjust global color/filter settings. Supports preset ('none','warm','cool','bw'), absolute values (brightness 50-150, contrast 50-150, saturate 0-200, hue -180..180, temperature -100..100, tint -100..100, vignette 0..100), or relative deltas (brightnessDelta, contrastDelta, saturateDelta). Never send both an absolute value and its delta for the same property.",
       parameters: {
         type: "object",
         properties: {
@@ -427,6 +427,12 @@ export function validateToolCall(name, rawArgs) {
         const p = String(a.preset).toLowerCase();
         if (!PRESETS.has(p)) return { ok: false, error: "preset must be none, warm, cool, or bw." };
         out.preset = p; hasAny = true;
+      }
+      for (const key of ["brightness", "contrast", "saturate"]) {
+        const delta = key + "Delta";
+        if (a[key] != null && a[delta] != null) {
+          return { ok: false, error: "adjust_color cannot use both " + key + " and " + delta + ". Retry with either " + key + " or " + delta + ", not both." };
+        }
       }
       const ranges = {
         brightness: [50, 150],
