@@ -129,18 +129,48 @@ export function syncMediaVoiceFilter(mediaEl, enabled, strength = 0.7) {
       const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.Q.value = 0.7071;
       const pk = ctx.createBiquadFilter(); pk.type = "peaking"; pk.Q.value = 0.9;
       const lp = ctx.createBiquadFilter(); lp.type = "lowpass"; lp.Q.value = 0.7071;
-      src.connect(hp); hp.connect(pk); pk.connect(lp); lp.connect(ctx.destination);
-      chain = { ctx, hp, pk, lp };
+      const gate = ctx.createScriptProcessor(1024, 2, 2);
+      gate.onaudioprocess = (e) => runGate(chain, e.inputBuffer, e.outputBuffer);
+      src.connect(hp); hp.connect(pk); pk.connect(lp); lp.connect(gate); gate.connect(ctx.destination);
+      chain = { ctx, hp, pk, lp, gate, env: 0, gain: 1, threshold: 0, floor: 1 };
       chains.set(mediaEl, chain);
     } catch {
       return;
     }
   }
-  if (chain.ctx.state === "suspended" && enabled) chain.ctx.resume().catch(() => {});
+  // Once a chain exists the element only sounds through the context, even when voice is off.
+  if (chain.ctx.state === "suspended") chain.ctx.resume().catch(() => {});
   const p = voiceFilterParams(enabled, strength);
+  chain.threshold = p.gateThreshold;
+  chain.floor = p.gateFloor;
   const now = chain.ctx.currentTime;
   chain.hp.frequency.setTargetAtTime(p.highpassHz, now, 0.015);
   chain.pk.frequency.setTargetAtTime(p.peakHz, now, 0.015);
   chain.pk.gain.setTargetAtTime(p.peakGainDb, now, 0.015);
   chain.lp.frequency.setTargetAtTime(p.lowpassHz, now, 0.015);
+}
+
+// Same linked downward expander as processVoiceIsolation, run live in preview.
+function runGate(chain, input, output) {
+  const sr = chain.ctx.sampleRate;
+  const envAttack = Math.exp(-1 / (sr * 0.006));
+  const envRelease = Math.exp(-1 / (sr * 0.08));
+  const gainSmooth = Math.exp(-1 / (sr * 0.015));
+  const n = output.length;
+  const ins = [];
+  for (let c = 0; c < input.numberOfChannels; c++) ins.push(input.getChannelData(c));
+  for (let i = 0; i < n; i++) {
+    let peak = 0;
+    for (const src of ins) { const a = Math.abs(src[i]); if (a > peak) peak = a; }
+    const coeff = peak > chain.env ? envAttack : envRelease;
+    chain.env = coeff * chain.env + (1 - coeff) * peak;
+    const ratio = chain.threshold > 0 ? Math.min(1, chain.env / chain.threshold) : 1;
+    const target = chain.floor + (1 - chain.floor) * ratio * ratio;
+    chain.gain = gainSmooth * chain.gain + (1 - gainSmooth) * target;
+    for (let c = 0; c < output.numberOfChannels; c++) {
+      const src = ins[Math.min(c, ins.length - 1)];
+      const val = (src ? src[i] : 0) * chain.gain;
+      output.getChannelData(c)[i] = val < -1 ? -1 : val > 1 ? 1 : val;
+    }
+  }
 }

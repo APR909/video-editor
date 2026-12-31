@@ -13,6 +13,7 @@ export function createVideoTracks(api) {
   let nextId = 1;
   let selectedId = null;
   let pendingImportTrack = 2;
+  let scrollToTrack = null;
   const players = new Map(); // clip id -> HTMLVideoElement (muted)
 
   const headsWrap = document.getElementById("video-track-heads");
@@ -82,7 +83,7 @@ export function createVideoTracks(api) {
       if (!info) continue;
       if (!added) api.pushHistory();
       added = true;
-      if (trackCount < track) trackCount = track;
+      if (trackCount < track) { trackCount = track; scrollToTrack = track; }
       const clip = {
         id: nextId++,
         track,
@@ -115,6 +116,7 @@ export function createVideoTracks(api) {
     if (trackCount >= MAX_VIDEO_TRACKS) return;
     api.pushHistory();
     trackCount++;
+    scrollToTrack = trackCount;
     render();
     api.refresh();
   }
@@ -129,6 +131,41 @@ export function createVideoTracks(api) {
     syncPlayers();
     render();
     api.refresh();
+  }
+
+  function takeSelected() {
+    const clip = selected();
+    if (!clip) return null;
+    clips = clips.filter((c) => c.id !== clip.id);
+    selectedId = null;
+    syncPlayers();
+    return clip;
+  }
+
+  function addClipFromMedia(media, track, start, trimStart, trimEnd) {
+    const tr = Math.max(2, Math.min(MAX_VIDEO_TRACKS, track));
+    if (trackCount < tr) { trackCount = tr; scrollToTrack = tr; }
+    const clip = {
+      id: nextId++,
+      track: tr,
+      mediaId: media.mediaId,
+      name: media.name,
+      file: media.file,
+      objectUrl: media.objectUrl,
+      duration: media.duration,
+      width: media.width,
+      height: media.height,
+      start: Math.max(0, start),
+      trimStart,
+      trimEnd,
+      transform: defaultOverlayTransform(),
+      input: media.input,
+      videoTrack: media.videoTrack,
+    };
+    clips.push(clip);
+    selectedId = clip.id;
+    syncPlayers();
+    return clip;
   }
 
   function deleteSelected() {
@@ -301,6 +338,11 @@ export function createVideoTracks(api) {
       }
       lanesWrap.appendChild(lane);
     }
+    if (scrollToTrack !== null) {
+      const target = lanesWrap.querySelector('[data-video-track="' + scrollToTrack + '"]');
+      scrollToTrack = null;
+      if (target) requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
+    }
     if (btnAdd) btnAdd.disabled = trackCount >= MAX_VIDEO_TRACKS;
     if (btnRemove) btnRemove.disabled = trackCount <= 1;
   }
@@ -391,6 +433,14 @@ export function createVideoTracks(api) {
       inspector.appendChild(numberField(labelText, val, min, max, step, (n) => { apply(n); update(); }, commit, id));
     }
 
+    const toV1 = document.createElement("button");
+    toV1.type = "button";
+    toV1.className = "btn-secondary";
+    toV1.id = "btn-overlay-to-v1";
+    toV1.textContent = t("tracks.moveToV1");
+    toV1.addEventListener("click", () => api.moveOverlayToV1());
+    inspector.appendChild(toV1);
+
     const del = document.createElement("button");
     del.type = "button";
     del.className = "btn-secondary";
@@ -424,6 +474,9 @@ export function createVideoTracks(api) {
     drawExportOverlays,
     deleteSelected,
     importFiles,
+    takeSelected,
+    addClipFromMedia,
+    topTrack: () => Math.max(2, trackCount),
     hasSelection: () => Boolean(selected()),
     clearSelection: () => { selectedId = null; },
     hasClips: () => clips.some((c) => c.track >= 2 && c.track <= trackCount),

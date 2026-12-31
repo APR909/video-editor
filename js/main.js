@@ -41,6 +41,7 @@ let redoStack = [];
 let historyLock = false;
 let audioTrack = null;
 let videoTracks = null;
+let v1SelectionActive = true; // false while an overlay or A2-A4 clip is selected
 let colorGradeUi = null;
 
 // Custom library: imported LUTs, luma transitions and effect presets, plus built-in video effects.
@@ -193,7 +194,8 @@ function showFileError(key, vars) {
 }
 
 function refreshPreviewIfPaused() {
-  if (!clips.length || isPlaying || activeClipIndex < 0) return;
+  if (!hasAnyVideo() || isPlaying) return;
+  if (clips.length && activeClipIndex < 0) return;
   drawCurrentFrame();
 }
 
@@ -518,6 +520,7 @@ function snapshotState() {
     lutIntensity,
     overlays: overlays.map((ov) => ({ ...ov })),
     selectedClipId,
+    v1SelectionActive,
     nextClipId,
     nextOverlayId,
     audio: audioTrack ? audioTrack.snapshot() : null,
@@ -536,6 +539,7 @@ function restoreState(snap) {
   activeLutId = snap.activeLutId ?? null;
   lutIntensity = snap.lutIntensity ?? 1;
   selectedClipId = snap.selectedClipId;
+  v1SelectionActive = snap.v1SelectionActive ?? true;
   nextClipId = snap.nextClipId;
   nextOverlayId = snap.nextOverlayId;
   historyLock = false;
@@ -660,7 +664,7 @@ function renderTimeline() {
   clipControlsEl.replaceChildren();
   clips.forEach((clip, i) => {
     const row = document.createElement("div");
-    row.className = "clip-row" + (clip.id === selectedClipId ? " is-selected" : "");
+    row.className = "clip-row" + (v1SelectionActive && clip.id === selectedClipId ? " is-selected" : "");
     row.tabIndex = 0;
     row.draggable = true;
     row.setAttribute("aria-label", t("timeline.select"));
@@ -684,13 +688,17 @@ function renderTimeline() {
       const [moved] = clips.splice(from, 1);
       clips.splice(i, 0, moved);
       selectedClipId = moved.id;
+      v1SelectionActive = true;
       afterTimelineMutation();
     });
     row.addEventListener("click", (e) => {
       if (e.target.closest("button, input, select")) return;
       selectedClipId = clip.id;
+      v1SelectionActive = true;
       audioTrack?.clearSelection();
       audioTrack?.render();
+      videoTracks?.clearSelection();
+      videoTracks?.render();
       renderTimeline();
       renderInspector();
     });
@@ -871,13 +879,16 @@ function renderTimeline() {
     row.append(thumb, info);
 
     const waveClip = document.createElement("div");
-    waveClip.className = "audio-clip" + (clip.id === selectedClipId ? " is-selected" : "");
+    waveClip.className = "audio-clip" + (v1SelectionActive && clip.id === selectedClipId ? " is-selected" : "");
     waveClip.dataset.length = String(clipLength(clip));
     waveClip.appendChild(wave);
     waveClip.addEventListener("click", () => {
       selectedClipId = clip.id;
+      v1SelectionActive = true;
       audioTrack?.clearSelection();
       audioTrack?.render();
+      videoTracks?.clearSelection();
+      videoTracks?.render();
       renderTimeline();
       renderInspector();
     });
@@ -934,18 +945,24 @@ function renderTimeline() {
   updateTotalDuration();
 }
 
+function updateMultitrackClass() {
+  const extra = (videoTracks?.trackCount() || 1) > 1 || (audioTrack?.trackCount?.() || 2) > 2;
+  document.body.classList.toggle("multitrack", extra);
+}
+
 function updateTotalDuration() {
   const total = getTotalDuration();
   totalDurationEl.textContent = formatTime(total);
   seekEl.max = total;
+  updateMultitrackClass();
   timeDurationEl.textContent = formatTime(total);
 }
 
 function renderInspector() {
   if (!clipInspectorEl) return;
-  const clip = clips.find((item) => item.id === selectedClipId);
+  const clip = v1SelectionActive ? clips.find((item) => item.id === selectedClipId) : null;
   clipInspectorEl.replaceChildren();
-  inspectorEmptyEl?.classList.toggle("hidden", Boolean(clip));
+  inspectorEmptyEl?.classList.toggle("hidden", Boolean(clip) || Boolean(videoTracks?.hasSelection()) || Boolean(audioTrack?.hasSelection()));
   if (!clip) {
     clipInspectorEl.classList.add("hidden");
     return;
@@ -1024,6 +1041,32 @@ function renderInspector() {
     wrap.append(caption, input);
     clipInspectorEl.appendChild(wrap);
   });
+  if (videoTracks && videoTracks.trackCount() > 1) {
+    const moveRow = document.createElement("div");
+    moveRow.className = "move-track-row";
+    const moveLabel = document.createElement("span");
+    moveLabel.className = "ctrl-label";
+    moveLabel.textContent = t("tracks.moveToOverlay");
+    const moveSel = document.createElement("select");
+    moveSel.id = "btn-move-to-overlay";
+    moveSel.setAttribute("aria-label", t("tracks.moveToOverlay"));
+    const placeholder = document.createElement("option");
+    placeholder.value = "";
+    placeholder.textContent = "—";
+    moveSel.appendChild(placeholder);
+    for (let tr = 2; tr <= videoTracks.trackCount(); tr++) {
+      const opt = document.createElement("option");
+      opt.value = String(tr);
+      opt.textContent = "V" + tr;
+      moveSel.appendChild(opt);
+    }
+    moveSel.addEventListener("change", () => {
+      const tr = parseInt(moveSel.value, 10);
+      if (tr >= 2) moveV1ClipToOverlay(clip.id, tr);
+    });
+    moveRow.append(moveLabel, moveSel);
+    clipInspectorEl.appendChild(moveRow);
+  }
   if (clipControlsEl.childNodes.length) {
     const speedField = clipInspectorEl.querySelector("label");
     if (speedField) speedField.after(clipControlsEl);
@@ -1035,6 +1078,85 @@ function renderInspector() {
 function currentPlayheadTime() {
   const value = parseFloat(seekEl.value);
   return Number.isFinite(value) ? value : 0;
+}
+
+// True when the playhead is driven by the timeline clock instead of V1's <video>:
+// past the end of V1, or on a timeline that only has overlay clips.
+let tailPlayback = false;
+let tailAnchor = { time: 0, at: 0 };
+
+function previewGlobalTime() {
+  const seek = currentPlayheadTime();
+  if (!clips.length || tailPlayback || activeClipIndex < 0) return seek;
+  if (seek > getV1Duration() + 0.001) return seek;
+  return sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime);
+}
+
+function stopTailPlayback() {
+  tailPlayback = false;
+}
+
+function startTailPlayback(from) {
+  tailPlayback = true;
+  tailAnchor = { time: from, at: performance.now() };
+  sourceVideo.pause();
+  sourceVideoB.pause();
+  rafId = requestAnimationFrame(tailLoop);
+}
+
+function tailLoop() {
+  if (!isPlaying || !tailPlayback) return;
+  const time = tailAnchor.time + (performance.now() - tailAnchor.at) / 1000;
+  const total = getTotalDuration();
+  if (time >= total - 0.01) {
+    finishPlayback();
+    return;
+  }
+  if (!isSeeking) {
+    seekEl.value = String(time);
+    timeCurrentEl.textContent = formatTime(time);
+  }
+  drawCurrentFrame();
+  audioTrack?.syncPlayback(time, true);
+  videoTracks?.syncPlayback(time, true);
+  rafId = requestAnimationFrame(tailLoop);
+}
+
+async function finishPlayback() {
+  isPlaying = false;
+  stopTailPlayback();
+  sourceVideo.pause();
+  audioTrack?.pauseAll();
+  videoTracks?.pauseAll();
+  iconPlay.classList.remove("hidden");
+  iconPause.classList.add("hidden");
+  btnPlay.setAttribute("aria-label", t("preview.play"));
+  seekEl.value = 0;
+  timeCurrentEl.textContent = "0:00";
+  try {
+    await seekToGlobalTime(0);
+    drawCurrentFrame();
+    audioTrack?.syncPlayback(0, false);
+  } catch (err) {
+    console.error(err);
+    showFileError("import.mediaError");
+  }
+}
+
+async function resumePlayback() {
+  isPlaying = true;
+  iconPlay.classList.add("hidden");
+  iconPause.classList.remove("hidden");
+  btnPlay.setAttribute("aria-label", t("preview.pause"));
+  const from = currentPlayheadTime();
+  if (!clips.length || from >= getV1Duration() - 0.001) {
+    startTailPlayback(from);
+    return;
+  }
+  stopTailPlayback();
+  applyActiveClipVolume();
+  await sourceVideo.play();
+  playLoop();
 }
 
 function splitAtPlayhead() {
@@ -1059,6 +1181,7 @@ function splitAtPlayhead() {
 function rippleDeleteSelected() {
   if (videoTracks?.deleteSelected()) return;
   if (audioTrack.deleteSelected()) return;
+  if (!v1SelectionActive) return;
   const clip = clips.find((item) => item.id === selectedClipId);
   if (!clip) return;
   pushHistory();
@@ -1068,7 +1191,51 @@ function rippleDeleteSelected() {
   afterTimelineMutation();
 }
 
+function moveV1ClipToOverlay(clipId, track) {
+  const index = clips.findIndex((c) => c.id === clipId);
+  if (index < 0 || !videoTracks) return;
+  const clip = clips[index];
+  hydrateClip(clip);
+  const media = mediaOf(clip);
+  if (!media) return;
+  pushHistory();
+  const start = clipGlobalStart(index);
+  clips.splice(index, 1);
+  videoTracks.addClipFromMedia({
+    mediaId: media.id, name: media.file.name, file: media.file, objectUrl: media.objectUrl,
+    duration: media.duration, width: media.width, height: media.height, input: media.input, videoTrack: media.videoTrack,
+  }, track, start, clip.trimStart, clip.trimEnd);
+  selectedClipId = clips[Math.min(index, clips.length - 1)]?.id ?? null;
+  v1SelectionActive = false;
+  activeClipIndex = -1;
+  afterTimelineMutation({ reset: false });
+  seekToGlobalTime(currentPlayheadTime()).then(() => drawCurrentFrame()).catch((err) => console.error(err));
+}
+
+function moveOverlayToV1() {
+  if (!videoTracks?.hasSelection()) return;
+  pushHistory();
+  const ov = videoTracks.takeSelected();
+  let media = mediaLibrary.find((item) => item.id === ov.mediaId);
+  if (!media) {
+    media = { id: ov.mediaId, file: ov.file, input: ov.input, videoTrack: ov.videoTrack, duration: ov.duration, width: ov.width, height: ov.height, thumbUrl: "", objectUrl: ov.objectUrl };
+    mediaLibrary.push(media);
+  }
+  const clip = hydrateClip({
+    id: nextClipId++, mediaId: media.id, trimStart: ov.trimStart, trimEnd: ov.trimEnd, speed: 1,
+    volume: 1, muted: false, transitionOut: 0, fadeIn: 0, fadeOut: 0, transform: defaultTransform(),
+  });
+  clips.push(clip);
+  selectedClipId = clip.id;
+  v1SelectionActive = true;
+  activeClipIndex = -1;
+  renderLibrary();
+  afterTimelineMutation({ reset: false });
+  seekToGlobalTime(currentPlayheadTime()).then(() => drawCurrentFrame()).catch((err) => console.error(err));
+}
+
 function duplicateSelected() {
+  if (!v1SelectionActive || videoTracks?.hasSelection() || audioTrack?.hasSelection()) return;
   const index = clips.findIndex((item) => item.id === selectedClipId);
   if (index < 0) return;
   const clip = clips[index];
@@ -1091,7 +1258,7 @@ function isTypingTarget(el) {
 }
 
 async function nudgePlayhead(delta) {
-  if (!clips.length) return;
+  if (!hasAnyVideo()) return;
   const next = Math.max(0, Math.min(getTotalDuration(), currentPlayheadTime() + delta));
   seekEl.value = String(next);
   timeCurrentEl.textContent = formatTime(next);
@@ -1362,6 +1529,7 @@ function applyActiveClipVolume() {
 
 function resetPlayhead() {
   isPlaying = false;
+  stopTailPlayback();
   audioTrack?.pauseAll();
   videoTracks?.pauseAll();
   activeClipIndex = -1;
@@ -1582,13 +1750,13 @@ function drawCurrentFrame() {
   } else {
     if (transitionPrepared) { sourceVideoB.pause(); transitionPrepared = false; }
     const v1Dur = getV1Duration();
-    const curGlobal = clip ? sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime) : (parseFloat(seekEl.value) || 0);
-    if (clip && sourceVideo.readyState >= 2 && curGlobal <= v1Dur + 0.05) {
+    const curGlobal = previewGlobalTime();
+    if (clip && sourceVideo.readyState >= 2 && curGlobal < v1Dur - 0.001) {
       drawVideoLetterboxed(sourceVideo, w, h, videoFadeAlpha(clip, sourceVideo.currentTime), clip);
     }
   }
 
-  const globalTime = clip ? sourceTimeToGlobal(activeClipIndex, sourceVideo.currentTime) : (parseFloat(seekEl.value) || 0);
+  const globalTime = previewGlobalTime();
   videoTracks?.drawOnContext(ctx, w, h, globalTime);
   ctx.restore();
   finishFrame(ctx, w, h);
@@ -1597,9 +1765,10 @@ function drawCurrentFrame() {
 }
 
 btnPlay.addEventListener("click", async () => {
-  if (!clips.length) return;
+  if (!hasAnyVideo()) return;
   if (isPlaying) {
     isPlaying = false;
+    stopTailPlayback();
     sourceVideo.pause();
     sourceVideoB.pause();
     audioTrack.pauseAll();
@@ -1611,18 +1780,19 @@ btnPlay.addEventListener("click", async () => {
     return;
   }
   try {
-    if (activeClipIndex === -1) await seekToGlobalTime(0);
-    isPlaying = true;
-    iconPlay.classList.add("hidden");
-    iconPause.classList.remove("hidden");
-    btnPlay.setAttribute("aria-label", t("preview.pause"));
-    applyActiveClipVolume();
-    await sourceVideo.play();
-    playLoop();
+    if (currentPlayheadTime() >= getTotalDuration() - 0.02) {
+      seekEl.value = 0;
+      await seekToGlobalTime(0);
+    } else if (clips.length && activeClipIndex === -1) {
+      await seekToGlobalTime(currentPlayheadTime());
+    }
+    await resumePlayback();
   } catch (err) {
     console.error(err);
     isPlaying = false;
+    stopTailPlayback();
     audioTrack.pauseAll();
+    videoTracks?.pauseAll();
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
     btnPlay.setAttribute("aria-label", t("preview.play"));
@@ -1632,6 +1802,7 @@ btnPlay.addEventListener("click", async () => {
 
 function playLoop() {
   if (!isPlaying) return;
+  if (tailPlayback) return;
   const clip = clips[activeClipIndex];
   if (clip && sourceVideo.currentTime >= clip.trimEnd - 0.03) {
     advanceToNextClip();
@@ -1651,21 +1822,12 @@ function playLoop() {
 async function advanceToNextClip() {
   sourceVideo.pause();
   if (activeClipIndex >= clips.length - 1) {
-    isPlaying = false;
-    audioTrack.pauseAll();
-    iconPlay.classList.remove("hidden");
-    iconPause.classList.add("hidden");
-    btnPlay.setAttribute("aria-label", t("preview.play"));
-    seekEl.value = 0;
-    timeCurrentEl.textContent = "0:00";
-    try {
-      await seekToGlobalTime(0);
-      drawCurrentFrame();
-      audioTrack.syncPlayback(0, false);
-    } catch (err) {
-      console.error(err);
-      showFileError("import.mediaError");
+    if (isPlaying && getTotalDuration() > getV1Duration() + 0.02) {
+      seekEl.value = String(getV1Duration());
+      startTailPlayback(getV1Duration());
+      return;
     }
+    await finishPlayback();
     return;
   }
   activeClipIndex++;
@@ -1686,14 +1848,17 @@ async function advanceToNextClip() {
       } else {
         sourceVideo.pause();
         audioTrack.pauseAll();
+        videoTracks?.pauseAll();
       }
     } else {
       audioTrack.pauseAll();
+      videoTracks?.pauseAll();
     }
   } catch (err) {
     console.error(err);
     isPlaying = false;
     audioTrack.pauseAll();
+    videoTracks?.pauseAll();
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
     btnPlay.setAttribute("aria-label", t("preview.play"));
@@ -1707,7 +1872,7 @@ seekEl.addEventListener("input", () => {
 });
 seekEl.addEventListener("change", async () => {
   const wasPlaying = isPlaying;
-  if (wasPlaying) { sourceVideo.pause(); isPlaying = false; cancelAnimationFrame(rafId); }
+  if (wasPlaying) { sourceVideo.pause(); isPlaying = false; stopTailPlayback(); cancelAnimationFrame(rafId); }
   try {
     await seekToGlobalTime(parseFloat(seekEl.value));
     drawCurrentFrame();
@@ -1718,11 +1883,16 @@ seekEl.addEventListener("change", async () => {
   isSeeking = false;
   audioTrack.syncPlayback(parseFloat(seekEl.value) || 0, false);
   if (wasPlaying) {
-    isPlaying = true;
-    applyActiveClipVolume();
-    await sourceVideo.play();
-    playLoop();
+    try {
+      await resumePlayback();
+    } catch (err) {
+      console.error(err);
+      isPlaying = false;
+      videoTracks?.pauseAll();
+      audioTrack?.pauseAll();
+    }
   } else {
+    videoTracks?.syncPlayback(parseFloat(seekEl.value) || 0, false);
     iconPlay.classList.remove("hidden");
     iconPause.classList.add("hidden");
     btnPlay.setAttribute("aria-label", t("preview.play"));
@@ -2163,7 +2333,7 @@ shortcutsDialog?.addEventListener("click", (e) => {
 });
 
 async function seekPlayheadTo(time) {
-  if (!clips.length) return;
+  if (!hasAnyVideo()) return;
   const next = Math.max(0, Math.min(getTotalDuration(), time));
   seekEl.value = String(next);
   timeCurrentEl.textContent = formatTime(next);
@@ -2189,7 +2359,7 @@ document.addEventListener("keydown", (e) => {
     redo();
     return;
   }
-  if (!clips.length) return;
+  if (!hasAnyVideo()) return;
   if (e.key === " " && e.target !== dropzone && !dropzone.contains(e.target)) {
     e.preventDefault();
     btnPlay.click();
@@ -2202,7 +2372,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (e.key === "Delete" || e.key === "Backspace") {
     e.preventDefault();
-    if (!audioTrack.deleteSelected()) rippleDeleteSelected();
+    rippleDeleteSelected();
     return;
   }
   if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
@@ -2652,6 +2822,8 @@ audioTrack = createAudioTrack({
   isPlaying: () => isPlaying,
   applyVideoVolume: () => applyActiveClipVolume(),
   onSelectAudio: () => {
+    v1SelectionActive = false;
+    renderTimeline();
     videoTracks?.clearSelection();
     videoTracks?.render();
     renderInspector();
@@ -2672,6 +2844,7 @@ videoTracks = createVideoTracks({
   drawTransformed: drawSourceTransformed,
   seekMedia,
   createCanvasSink: (track, width) => new CanvasSink(track, { width }),
+  moveOverlayToV1: () => moveOverlayToV1(),
   probeVideoFile: async (file) => {
     try {
       const input = new Input({ formats: ALL_FORMATS, source: new BlobSource(file) });
@@ -2689,6 +2862,8 @@ videoTracks = createVideoTracks({
     }
   },
   onSelectOverlay: () => {
+    v1SelectionActive = false;
+    renderTimeline();
     audioTrack?.clearSelection();
     audioTrack?.render();
     renderInspector();

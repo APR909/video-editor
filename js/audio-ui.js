@@ -27,6 +27,7 @@ export function createAudioTrack(api) {
   let nextClipId = 1;
   let selectedId = null;
   let pendingImportTrack = "a2";
+  let scrollToTrack = null;
   const players = new Map(); // clip id -> HTMLAudioElement
 
   const headsWrap = document.getElementById("audio-track-heads");
@@ -141,6 +142,7 @@ export function createAudioTrack(api) {
     if (trackCount >= MAX_AUDIO_TRACKS) return;
     api.pushHistory();
     trackCount++;
+    scrollToTrack = ALL_KEYS[trackCount - 1];
     render();
     api.refresh();
   }
@@ -338,6 +340,18 @@ export function createAudioTrack(api) {
       }
       lanesWrap.appendChild(lane);
     }
+    if (scrollToTrack) {
+      const target = lanesWrap.querySelector('[data-audio-track="' + scrollToTrack + '"]');
+      scrollToTrack = null;
+      if (target) requestAnimationFrame(() => target.scrollIntoView({ block: "nearest" }));
+    }
+    if (addButton) {
+      const key = trackCount > 2 ? "audio.addMulti" : "audio.add";
+      if (addButton.dataset.i18n !== key) {
+        addButton.dataset.i18n = key;
+        addButton.textContent = t(key);
+      }
+    }
     if (addTrackBtn) addTrackBtn.disabled = trackCount >= MAX_AUDIO_TRACKS;
     if (removeTrackBtn) removeTrackBtn.disabled = trackCount <= 1;
   }
@@ -515,6 +529,7 @@ export function createAudioTrack(api) {
       voiceRange.value = String(clampStrength(tr.voiceStrength, 0.7));
       voiceRange.id = "track-" + key + "-voice-strength";
       voiceRange.disabled = !tr.voiceIsolation;
+      voiceRange.hidden = !tr.voiceIsolation;
       voiceRange.title = t("audio.voiceHint");
       voiceRange.setAttribute("aria-label", t("audio.voiceStrength", { track: key.toUpperCase() }));
       api.trackGesture(voiceRange);

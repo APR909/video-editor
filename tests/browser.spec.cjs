@@ -1166,4 +1166,141 @@ test.describe("editor polish", () => {
     expect(unhandled, unhandled.join("\n")).toEqual([]);
     expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
   });
+
+  test("overlay preview playback, tail beyond V1, overlay-only timeline, exclusive selection and tail export", async ({ page }, testInfo) => {
+    test.setTimeout(300000);
+    const errors = attachErrorGuards(page);
+    const bg = testInfo.outputPath("tail-bg.mp4");
+    const ov = testInfo.outputPath("tail-ov.mp4");
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "color=c=0x1020d0:s=320x180:d=1.5:r=20", "-f", "lavfi", "-i", "sine=frequency=440:duration=1.5", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", bg], { stdio: "ignore" });
+    execFileSync("ffmpeg", ["-y", "-f", "lavfi", "-i", "color=c=0x10e020:s=320x180:d=1.5:r=20", "-f", "lavfi", "-i", "color=c=0xe0d010:s=320x180:d=1.5:r=20", "-filter_complex", "[0:v][1:v]concat=n=2:v=1:a=0", "-c:v", "libx264", "-pix_fmt", "yuv420p", ov], { stdio: "ignore" });
+    const duration = (file) => parseFloat(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString());
+    const frameAt = (file, at) => {
+      const raw = execFileSync("ffmpeg", ["-v", "error", "-ss", String(at), "-i", file, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 64 * 1024 * 1024 });
+      const px = [];
+      for (let i = 0; i < raw.length; i += 3) px.push(raw[i], raw[i + 1], raw[i + 2], 255);
+      return px;
+    };
+    const rgbAt = (px, w, h, fx, fy) => { const i = (Math.floor(h * fy) * w + Math.floor(w * fx)) * 4; return [px[i], px[i + 1], px[i + 2]]; };
+    const previewAt = async (fx, fy) => {
+      const d = await page.evaluate(() => { const c = document.getElementById("preview-canvas"); return { w: c.width, h: c.height }; });
+      return rgbAt(await previewPixels(page), d.w, d.h, fx, fy);
+    };
+    const seekTo = async (time) => {
+      await page.evaluate((v) => { const s = document.getElementById("seek"); s.value = String(v); s.dispatchEvent(new Event("input", { bubbles: true })); s.dispatchEvent(new Event("change", { bubbles: true })); }, time);
+      await page.waitForTimeout(250);
+    };
+    const seekValue = () => page.evaluate(() => parseFloat(document.getElementById("seek").value));
+    const maxSeek = () => page.evaluate(() => window.__maxSeek || 0);
+    const overlayPaused = () => page.evaluate(() => [...document.querySelectorAll("video")].filter((v) => v.muted).every((v) => v.paused));
+
+    await page.goto("/?lang=es");
+    await loadClip(page, bg);
+    await page.click("#btn-add-video-track");
+    await page.click("[data-add-video-track='2']");
+    await page.setInputFiles("#overlay-video-input", ov);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+    await expect.poll(async () => parseFloat(await page.locator("#seek").getAttribute("max"))).toBeGreaterThan(2.9);
+
+    // Scrub past the end of V1: black background, overlay still drawn.
+    await seekTo(2.2);
+    expect(await seekValue()).toBeGreaterThan(2.1);
+    let [r, g, bl] = await previewAt(0.08, 0.08);
+    expect(r + g + bl).toBeLessThan(40);
+    [r, g, bl] = await previewAt(0.7, 0.7);
+    expect(r).toBeGreaterThan(150);
+    expect(g).toBeGreaterThan(bl + 80);
+
+    // Exclusive selection: overlay selected, then V1 selected, Delete removes V1 only.
+    await page.click("[data-overlay-video-id]");
+    await page.click("#clip-list .clip-row");
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Delete");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(0);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+
+    // Overlay-only timeline: play, pause, seek.
+    await page.evaluate(() => document.getElementById("btn-play").click());
+    await expect.poll(seekValue, { timeout: 5000 }).toBeGreaterThan(0.4);
+    await page.evaluate(() => document.getElementById("btn-play").click());
+    const pausedAt = await seekValue();
+    await page.waitForTimeout(400);
+    expect(Math.abs((await seekValue()) - pausedAt)).toBeLessThan(0.1);
+    expect(await overlayPaused()).toBe(true);
+    await seekTo(1.0);
+    expect(await seekValue()).toBeGreaterThan(0.9);
+    [, g, bl] = await previewAt(0.7, 0.7);
+    expect(g).toBeGreaterThan(bl + 80);
+
+    // Overlay-only export (MP4 + AVI) covers the overlay duration.
+    const onlyMp4 = testInfo.outputPath("overlay-only.mp4");
+    const onlyAvi = testInfo.outputPath("overlay-only.avi");
+    await exportFile(page, "#btn-export", onlyMp4);
+    await exportFile(page, "#btn-export-avi", onlyAvi);
+    for (const out of [onlyMp4, onlyAvi]) {
+      expect(duration(out)).toBeGreaterThan(2.7);
+      const px = frameAt(out, 2.0);
+      const [, gg, bb] = rgbAt(px, 320, 180, 0.7, 0.7);
+      expect(gg).toBeGreaterThan(bb + 60);
+      const [br, bgc, bbl] = rgbAt(px, 320, 180, 0.08, 0.08);
+      expect(br + bgc + bbl).toBeLessThan(60);
+    }
+
+    // Move the overlay clip back to V1, then up to V2 again (reusing loaded media).
+    await page.click("[data-overlay-video-id]");
+    await page.click("#btn-overlay-to-v1");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(0);
+    await page.click("#clip-list .clip-row");
+    await page.selectOption("#btn-move-to-overlay", "2");
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(0);
+
+    // Undo three times reverts both moves and the V1 deletion.
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+    await expect(page.locator("[data-overlay-video-id]")).toHaveCount(1);
+
+    // Playback from the start runs through V1 and continues into the tail, then stops and rewinds.
+    await seekTo(0);
+    await page.evaluate(() => document.getElementById("btn-play").click());
+    await page.evaluate(() => { window.__maxSeek = 0; const s = document.getElementById("seek"); setInterval(() => { window.__maxSeek = Math.max(window.__maxSeek, parseFloat(s.value) || 0); }, 50); });
+    await expect.poll(maxSeek, { timeout: 8000 }).toBeGreaterThan(2.0);
+    await page.evaluate(() => document.getElementById("btn-play").click());
+    expect(await seekValue()).toBeGreaterThan(1.6);
+    let rr;
+    [rr, g, bl] = await previewAt(0.7, 0.7);
+    expect(rr).toBeGreaterThan(150);
+    expect(g).toBeGreaterThan(bl + 60);
+    [r, g, bl] = await previewAt(0.08, 0.08);
+    expect(r + g + bl).toBeLessThan(50);
+    expect(await overlayPaused()).toBe(true);
+    await page.evaluate(() => document.getElementById("btn-play").click());
+    await expect.poll(seekValue, { timeout: 8000 }).toBeLessThan(0.1);
+    expect(await overlayPaused()).toBe(true);
+
+    // Tail export with V1 present: duration extends to the overlay end.
+    const tailMp4 = testInfo.outputPath("tail.mp4");
+    const tailAvi = testInfo.outputPath("tail.avi");
+    await exportFile(page, "#btn-export", tailMp4);
+    await exportFile(page, "#btn-export-avi", tailAvi);
+    for (const out of [tailMp4, tailAvi]) {
+      expect(duration(out)).toBeGreaterThan(2.7);
+      const early = frameAt(out, 0.5);
+      const [, , earlyB] = rgbAt(early, 320, 180, 0.08, 0.08);
+      expect(earlyB).toBeGreaterThan(120);
+      const late = frameAt(out, 2.3);
+      const [lr, lg, lb] = rgbAt(late, 320, 180, 0.08, 0.08);
+      expect(lr + lg + lb).toBeLessThan(60);
+      const [, lateG, lateB] = rgbAt(late, 320, 180, 0.7, 0.7);
+      expect(lateG).toBeGreaterThan(lateB + 60);
+    }
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently")), errors.join("\n")).toEqual([]);
+  });
 });

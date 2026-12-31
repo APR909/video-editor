@@ -1312,3 +1312,21 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
 .vx-clip.is-selected { border-color: #f0f0f0; box-shadow: inset 0 0 0 1px #f0f0f0; }
 .vx-name { font-size: 10px; color: #f0e8ff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 .audio-inspector select { background: #1c1c1c; color: #eee; border: 1px solid #3a3a3a; border-radius: 2px; padding: 2px 4px; font-size: 11px; }
+
+/* ---------- review fixes: compact multitrack layout ---------- */
+.video-overlay-lane { height: 30px; }
+.track-head-vx { height: 30px; }
+.audio-track-lane, .track-head-a2 { height: 30px; }
+.mixer-track .mixer-voice-range[hidden] { display: none; }
+.track-mixer { gap: 3px 12px; padding: 2px 0; }
+.move-track-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; margin-top: 6px; }
+.move-track-row select { background: #1c1c1c; color: #eee; border: 1px solid #3a3a3a; border-radius: 2px; padding: 2px 4px; font-size: 11px; }
+@media (min-width: 981px) {
+  body.nle .timeline-toolbar { flex-wrap: nowrap; overflow-x: auto; }
+  body.nle .timeline-toolbar > * { flex-shrink: 0; }
+  body.multitrack .workspace { grid-template-rows: minmax(0, 0.8fr) minmax(300px, 1.2fr); }
+  body.multitrack .timeline-dock .eyebrow { display: none; }
+}
+@media (max-width: 980px) {
+  body.multitrack .tracks { max-height: 62vh; }
+}
