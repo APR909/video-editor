@@ -4,6 +4,7 @@ import { resolveLang } from "./logic.js";
 import { createAudioTrack } from "./audio-ui.js";
 import { createVideoTracks } from "./videotracks-ui.js";
 import { createColorGradeUi } from "./colorgrade-ui.js";
+import { initAssistantUi } from "./assistant-ui.js";
 import {
   state, t, dropzone, shortcutsDialog, canvas, seekEl, btnPlay, timelinePanel, previewPanel,
   fxPanel, exportPanel, readStoredLang, persistLang, applyStaticI18n, showFileError,
@@ -46,6 +47,7 @@ function setLang(next, { persist = true, updateUrl = false } = {}) {
   state.audioTrack?.render();
   state.videoTracks?.render();
   state.colorGradeUi?.render();
+  state.assistantUi?.renderLang();
   document.querySelectorAll(".field-error[data-key]").forEach((el) => {
     if (el.dataset.key) el.textContent = t(el.dataset.key);
   });
@@ -246,3 +248,5 @@ state.colorGradeUi = createColorGradeUi({
   trackGesture: trackHistoryGesture,
   onChange: () => refreshPreviewIfPaused(),
 });
+
+state.assistantUi = initAssistantUi();

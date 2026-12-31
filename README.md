@@ -105,3 +105,22 @@ Con «+ Añadir audio (A2)» en Medios, o arrastrando archivos de audio (MP3, WA
 - **Multipista de vídeo (V1–V4) y audio (A1–A4):** en la barra de la línea de tiempo puedes añadir y quitar pistas hasta **V4** y **A4** («+ Vídeo / − Vídeo», «+ Audio / − Audio»). La pista de rótulos pasa a etiquetarse **T**. **V1** sigue siendo la pista principal magnética; **V2–V4** alojan clips de vídeo superpuestos colocados libremente (las pistas superiores se componen encima) con escala, posición y recorte (imagen sobre imagen / PiP) desde el Inspector. Los clips de V2–V4 son solo visuales (silenciados; el audio vive en **A1–A4**). **A1** es el audio de V1 y **A2–A4** son pistas independientes con controles por pista en el mezclador y selector de pista en el Inspector. La duración total se amplía al último clip de vídeo (V1 o V2–V4). Vista previa, deshacer/rehacer y exportaciones MP4 y AVI mantienen la misma composición. La vista previa reproduce, pausa, busca y vuelve al inicio a lo largo de toda esa duración, también más allá del final de V1 o en una línea de tiempo que solo tiene clips en V2–V4; después de V1 el fondo es negro, igual que en la exportación. La selección es exclusiva: al seleccionar un clip de V1, de A1, de A2–A4 o de V2–V4 se deseleccionan los demás, así que Supr borra el clip seleccionado. Además del «+» de cada cabecera, un clip de V1 seleccionado se puede subir a V2–V4 con «Mover a pista superior» en el Inspector, y un clip superpuesto se puede bajar a V1 con «Mover a V1», reutilizando el medio ya cargado. Cuando hay pistas A3 o A4, el botón de Medios pasa a decir «+ Añadir audio (A2–A4)». Con pistas extra, la línea de tiempo gana altura en escritorio y una pista recién añadida se desplaza a la vista.
 - **Ruedas de color (Lift / Gamma / Gain) y curvas RGB:** en el Inspector, dentro de Filtro de color, tres ruedas arrastrables ajustan sombras, medios tonos y altas luces (con deslizador de luminancia y botón de reinicio por rueda) y una curva editable ajusta el canal maestro RGB o los canales R, G y B por separado. Se combinan con los filtros y LUT existentes, se omiten sin coste cuando están en posición neutra y se aplican igual en vista previa (incluso pausada) y en MP4/AVI.
 - **Énfasis de voz / reducción de ruido (DSP):** cada pista de audio del mezclador (**A1–A4**) tiene un botón «Voz» y un deslizador de intensidad. Es procesamiento **DSP clásico** (filtro paso alto para zumbidos graves, realce en banda vocal, filtro paso bajo para siseo y puerta de ruido/expansor suave, aplicada igual en la vista previa y en la exportación), no separación de fuentes por IA/ML.
+
+## Asistente IA (chat por órdenes)
+
+El botón **IA** de la barra superior abre un panel plegable de chat que edita la línea de tiempo con órdenes en lenguaje natural (por ejemplo: *«corta los silencios»*, *«borra el clip 2»*, *«pon un título 'Hola' al principio»*, *«baja el volumen de A2 a la mitad»* o *«sube el contraste»*).
+
+El editor sigue siendo 100 % estático y sin servidor: cada usuario configura su propio endpoint compatible con **OpenAI Chat Completions** (`/chat/completions` con *tool/function calling*). La URL, el modelo y la clave API se guardan únicamente en `localStorage` de tu navegador y nunca salen de ahí salvo hacia el endpoint que elijas.
+
+### Ejemplos de configuración
+
+- **OpenAI:** URL base `https://api.openai.com/v1`, modelo `gpt-4o-mini`, con tu clave API.
+- **Groq:** URL base `https://api.groq.com/openai/v1`, modelo `llama-3.3-70b-versatile`, con tu clave API.
+- **OpenRouter:** URL base `https://openrouter.ai/api/v1`, modelo `openai/gpt-4o-mini`, con tu clave API.
+- **Ollama local (sin clave API):** URL base `http://localhost:11434/v1`, modelo con soporte de herramientas como `llama3.1`. Para que el navegador pueda conectarse por CORS, arranca Ollama con:
+
+```bash
+OLLAMA_ORIGINS="https://apr909.github.io,http://127.0.0.1:4173" ollama serve
+```
+
+Cada turno del asistente se guarda como un único paso en el historial de deshacer (`Ctrl+Z` o el botón **Deshacer este turno** en el chat). La acción *corta los silencios* analiza de forma determinista el audio decodificado de los clips (umbral RMS en dBFS + duración mínima + margen) y recorta los huecos silenciosos en la línea de tiempo.

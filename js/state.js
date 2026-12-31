@@ -354,6 +354,16 @@ export function snapshotState() {
     audio: state.audioTrack ? state.audioTrack.snapshot() : null,
     videoTracks: state.videoTracks ? state.videoTracks.snapshot() : null,
     colorGrade: state.colorGradeUi ? state.colorGradeUi.snapshot() : null,
+    filters: {
+      preset: filterPresetEl?.value || "none",
+      brightness: filterBrightnessEl?.value ?? "100",
+      contrast: filterContrastEl?.value ?? "100",
+      saturate: filterSaturateEl?.value ?? "100",
+      hue: filterHueEl?.value ?? "0",
+      temperature: filterTemperatureEl?.value ?? "0",
+      tint: filterTintEl?.value ?? "0",
+      vignette: filterVignetteEl?.value ?? "0",
+    },
   };
 }
 
@@ -364,6 +374,17 @@ export function restoreState(snap) {
   if (snap.audio && state.audioTrack) state.audioTrack.restore(snap.audio);
   if (snap.videoTracks && state.videoTracks) state.videoTracks.restore(snap.videoTracks);
   if (state.colorGradeUi) state.colorGradeUi.restore(snap.colorGrade || null);
+  if (snap.filters) {
+    if (filterPresetEl) filterPresetEl.value = snap.filters.preset ?? "none";
+    if (filterBrightnessEl) filterBrightnessEl.value = String(snap.filters.brightness ?? "100");
+    if (filterContrastEl) filterContrastEl.value = String(snap.filters.contrast ?? "100");
+    if (filterSaturateEl) filterSaturateEl.value = String(snap.filters.saturate ?? "100");
+    if (filterHueEl) filterHueEl.value = String(snap.filters.hue ?? "0");
+    if (filterTemperatureEl) filterTemperatureEl.value = String(snap.filters.temperature ?? "0");
+    if (filterTintEl) filterTintEl.value = String(snap.filters.tint ?? "0");
+    if (filterVignetteEl) filterVignetteEl.value = String(snap.filters.vignette ?? "0");
+    document.dispatchEvent(new Event("filters-restored"));
+  }
   state.activeLutId = snap.activeLutId ?? null;
   state.lutIntensity = snap.lutIntensity ?? 1;
   state.selectedClipId = snap.selectedClipId;

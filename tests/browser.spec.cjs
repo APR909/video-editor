@@ -1344,4 +1344,153 @@ test.describe("editor polish", () => {
     const dims = execFileSync("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", out]).toString().trim();
     expect(dims).toBe("320,180");
   });
+
+  test("AI chat assistant: mock tool calls apply title + contrast + remove silences and undo in one step", async ({ page }) => {
+    const errors = attachErrorGuards(page);
+    const silenceClip = path.join(fixturesDir, "with-silences.mp4");
+    if (!fs.existsSync(silenceClip)) {
+      execFileSync("ffmpeg", [
+        "-y", "-f", "lavfi", "-i", "color=c=0x1e293b:s=320x180:d=4.5:r=25",
+        "-f", "lavfi", "-i", "sine=f=440:d=1.0:r=44100",
+        "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=1.5",
+        "-f", "lavfi", "-i", "sine=f=660:d=1.0:r=44100",
+        "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono:d=1.0",
+        "-filter_complex", "[1:a][2:a][3:a][4:a]concat=n=4:v=0:a=1[a]",
+        "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-shortest", silenceClip,
+      ], { stdio: "ignore" });
+    }
+
+    await page.goto("/?lang=es");
+    await loadClip(page, silenceClip);
+
+    const initialDuration = await page.evaluate(() => parseFloat(document.getElementById("seek").max));
+    expect(initialDuration).toBeGreaterThan(4.0);
+
+    // Mock an OpenAI-compatible endpoint
+    let callCount = 0;
+    await page.route("https://mock-ai.local/v1/chat/completions", async (route) => {
+      const req = route.request().postDataJSON();
+      const msgs = req.messages || [];
+      const lastMsg = msgs[msgs.length - 1];
+      callCount++;
+
+      // Second round after tool results -> final summary text
+      if (lastMsg.role === "tool") {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            choices: [{ message: { role: "assistant", content: "Listo, cambios aplicados." } }],
+          }),
+        });
+      }
+
+      const text = String(lastMsg.content || "").toLowerCase();
+      if (text.includes("silencios")) {
+        return route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            choices: [{
+              message: {
+                role: "assistant",
+                content: "",
+                tool_calls: [{
+                  id: "tc_sil_" + callCount,
+                  type: "function",
+                  function: { name: "remove_silences", arguments: JSON.stringify({ thresholdDb: -35, minDuration: 0.4 }) },
+                }],
+              },
+            }],
+          }),
+        });
+      }
+
+      if (text.includes("sin herramientas")) {
+        return route.fulfill({
+          status: 400,
+          contentType: "application/json",
+          body: JSON.stringify({ error: { message: "Model does not support tools" } }),
+        });
+      }
+
+      return route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          choices: [{
+            message: {
+              role: "assistant",
+              content: "",
+              tool_calls: [
+                {
+                  id: "tc_title_" + callCount,
+                  type: "function",
+                  function: { name: "add_title", arguments: JSON.stringify({ text: "Hola", start: 0, end: 2.5, position: "top" }) },
+                },
+                {
+                  id: "tc_color_" + callCount,
+                  type: "function",
+                  function: { name: "adjust_color", arguments: JSON.stringify({ contrastDelta: 20 }) },
+                },
+              ],
+            },
+          }],
+        }),
+      });
+    });
+
+    // Open AI drawer and save mock settings
+    await page.click("#btn-toggle-ai");
+    await expect(page.locator("#ai-panel")).toBeVisible();
+    await page.click("#ai-settings-toggle");
+    await page.fill("#ai-base-url", "https://mock-ai.local/v1");
+    await page.fill("#ai-model", "mock-model");
+    await page.fill("#ai-api-key", "sk-mock-key");
+    await page.click("#ai-save-settings");
+    await expect(page.locator("#ai-settings-status")).toContainText("guardada");
+
+    // Verify no horizontal overflow while panel is open (both desktop 1280x800 and mobile 390x844)
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(2);
+
+    // Turn 1: add title + boost contrast in one turn
+    await page.fill("#ai-input", "Pon un título 'Hola' al principio y sube el contraste");
+    await page.click("#ai-send");
+    await expect(page.locator(".ai-msg-assistant .ai-action-ok")).toHaveCount(2);
+    await expect(page.locator("#overlay-list .overlay-row")).toHaveCount(1);
+    await expect(page.locator("#overlay-list .ov-text")).toHaveValue("Hola");
+    await expect(page.locator("#filter-contrast")).toHaveValue("120");
+
+    // Single undo (in-chat button) reverts BOTH changes from the turn
+    await page.locator(".ai-undo-btn").last().click();
+    await expect(page.locator("#overlay-list .overlay-row")).toHaveCount(0);
+    await expect(page.locator("#filter-contrast")).toHaveValue("100");
+
+    // Turn 2: real silence removal on with-silences.mp4 (4.5s -> 2 clips, ~2.1s)
+    await page.fill("#ai-input", "Corta los silencios");
+    await page.click("#ai-send");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(2);
+    const afterSilenceDuration = await page.evaluate(() => parseFloat(document.getElementById("seek").max));
+    expect(afterSilenceDuration).toBeLessThan(2.8);
+    expect(afterSilenceDuration).toBeGreaterThan(1.5);
+
+    // Close AI panel and use toolbar Undo to restore original single clip and duration
+    await page.click("#ai-close");
+    await page.click("#btn-undo");
+    await page.click("#btn-toggle-ai");
+    await expect(page.locator("#clip-list .clip-row")).toHaveCount(1);
+    const restoredDuration = await page.evaluate(() => parseFloat(document.getElementById("seek").max));
+    expect(restoredDuration).toBeGreaterThan(4.0);
+
+    // Turn 3: unsupported tools error is reported cleanly
+    await page.fill("#ai-input", "Prueba sin herramientas");
+    await page.click("#ai-send");
+    await expect(page.locator(".ai-msg-assistant.is-error")).toContainText("tool/function calling");
+
+    const unhandled = await page.evaluate(() => window.__unhandled || []);
+    expect(unhandled, unhandled.join("\n")).toEqual([]);
+    expect(errors.filter((e) => !e.includes("willReadFrequently") && !e.includes("status of 400")), errors.join("\n")).toEqual([]);
+  });
+
 });

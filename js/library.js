@@ -145,6 +145,7 @@ function applyPreset(name) {
   filterTintEl.value = p.tint;
   filterVignetteEl.value = p.vignette;
   refreshFilterReadouts();
+  document.addEventListener("filters-restored", refreshFilterReadouts);
 }
 
 export function bindFilters() {

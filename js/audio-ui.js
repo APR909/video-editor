@@ -603,5 +603,72 @@ export function createAudioTrack(api) {
     })),
     hasClips: () => clips.length > 0,
     trackCount: () => trackCount,
+    setTrackSettings: (key, patch = {}) => {
+      const idx = ALL_KEYS.indexOf(key);
+      if (idx < 0) return false;
+      if (idx + 1 > trackCount) trackCount = idx + 1;
+      const tr = tracks[key];
+      if (patch.volume != null) tr.volume = Math.max(0, Math.min(2, Number(patch.volume)));
+      if (patch.muted != null) tr.muted = Boolean(patch.muted);
+      if (patch.voiceIsolation != null) tr.voiceIsolation = Boolean(patch.voiceIsolation);
+      if (patch.voiceStrength != null) tr.voiceStrength = clampStrength(patch.voiceStrength, tr.voiceStrength);
+      render();
+      api.onMixChange?.();
+      return true;
+    },
+    deleteClipById: (id) => {
+      const idx = clips.findIndex((c) => c.id === id);
+      if (idx < 0) return false;
+      clips.splice(idx, 1);
+      if (selectedId === id) selectedId = null;
+      syncPlayers();
+      render();
+      return true;
+    },
+    trimClipById: (id, trimStart, trimEnd) => {
+      const clip = clips.find((c) => c.id === id);
+      const m = clip ? mediaOf(clip) : null;
+      if (!clip || !m) return null;
+      const next = clampAudioTrim(m.duration, trimStart ?? clip.trimStart, trimEnd ?? clip.trimEnd);
+      clip.trimStart = next.trimStart;
+      clip.trimEnd = next.trimEnd;
+      render();
+      return next;
+    },
+    moveClipById: (id, start, targetTrack) => {
+      const clip = clips.find((c) => c.id === id);
+      if (!clip) return false;
+      if (start != null) clip.start = Math.max(0, Number(start) || 0);
+      if (targetTrack && ALL_KEYS.indexOf(targetTrack) >= 1) {
+        const idx = ALL_KEYS.indexOf(targetTrack);
+        if (idx + 1 > trackCount) trackCount = idx + 1;
+        clip.track = targetTrack;
+      }
+      render();
+      return true;
+    },
+    getSummary: () => {
+      const tSummary = {};
+      for (const k of activeKeys()) {
+        tSummary[k] = {
+          volume: Number(tracks[k].volume.toFixed(2)),
+          muted: Boolean(tracks[k].muted),
+          voiceIsolation: Boolean(tracks[k].voiceIsolation),
+        };
+      }
+      return {
+        trackCount,
+        tracks: tSummary,
+        clips: clips.map((c) => ({
+          id: c.id,
+          track: c.track,
+          name: mediaOf(c)?.name || ("audio-" + c.id),
+          start: Number(c.start.toFixed(3)),
+          duration: Number(audioClipLength(c).toFixed(3)),
+          trimStart: Number(c.trimStart.toFixed(3)),
+          trimEnd: Number(c.trimEnd.toFixed(3)),
+        })),
+      };
+    },
   };
 }

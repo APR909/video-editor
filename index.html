@@ -29,6 +29,7 @@
     <button type="button" class="toggle-btn" data-toggle="media" aria-pressed="true" aria-controls="import-panel" data-i18n="layout.mediaPool">Medios</button>
     <button type="button" class="toggle-btn" data-toggle="effects" aria-pressed="true" aria-controls="effects-panel" data-i18n="layout.effects">Efectos</button>
     <button type="button" class="toggle-btn" data-toggle="inspector" aria-pressed="true" aria-controls="inspector-dock" data-i18n="layout.inspector">Inspector</button>
+    <button type="button" class="toggle-btn ai-toggle-btn" id="btn-toggle-ai" aria-pressed="false" aria-controls="ai-panel" data-i18n="ai.toggle">IA</button>
   </div>
   <p class="project-name" data-i18n="layout.project">Editor de Vídeo</p>
   <div class="topbar-end">
@@ -340,6 +341,51 @@
   <span class="page-tab is-active" data-i18n="layout.edit">Edición</span>
   <a class="page-link mono" href="https://apr909.github.io/Portfolio/#projects" data-i18n="footer.back">← volver al portfolio</a>
 </nav>
+
+<aside class="ai-panel hidden" id="ai-panel" aria-labelledby="ai-panel-title">
+  <div class="ai-head">
+    <span class="dock-title" id="ai-panel-title" data-i18n="ai.title">Asistente IA</span>
+    <div class="ai-head-actions">
+      <button type="button" class="btn-secondary ai-head-btn" id="ai-settings-toggle" aria-expanded="false" aria-controls="ai-settings" data-i18n="ai.settings">Configurar</button>
+      <button type="button" class="btn-secondary ai-head-btn" id="ai-clear" data-i18n="ai.clear">Limpiar</button>
+      <button type="button" class="btn-secondary ai-head-btn" id="ai-close" data-i18n-aria="ai.close" aria-label="Cerrar asistente">×</button>
+    </div>
+  </div>
+
+  <div class="ai-settings hidden" id="ai-settings">
+    <div class="ai-presets" id="ai-presets" role="group" data-i18n-aria="ai.presets" aria-label="Preajustes">
+      <button type="button" class="btn-secondary ai-preset-btn" data-ai-preset="ollama">Ollama</button>
+      <button type="button" class="btn-secondary ai-preset-btn" data-ai-preset="openai">OpenAI</button>
+      <button type="button" class="btn-secondary ai-preset-btn" data-ai-preset="groq">Groq</button>
+      <button type="button" class="btn-secondary ai-preset-btn" data-ai-preset="openrouter">OpenRouter</button>
+    </div>
+    <label class="ai-field">
+      <span data-i18n="ai.baseUrl">URL base (compatible con OpenAI)</span>
+      <input type="url" id="ai-base-url" autocomplete="off" spellcheck="false" placeholder="http://localhost:11434/v1">
+    </label>
+    <label class="ai-field">
+      <span data-i18n="ai.model">Modelo</span>
+      <input type="text" id="ai-model" autocomplete="off" spellcheck="false" placeholder="llama3.1">
+    </label>
+    <label class="ai-field">
+      <span data-i18n="ai.apiKey">Clave API (opcional para Ollama local)</span>
+      <input type="password" id="ai-api-key" autocomplete="off" spellcheck="false" placeholder="sk-...">
+    </label>
+    <p class="ai-note" data-i18n="ai.privacy">Tu clave se guarda solo en localStorage de este navegador y nunca sale de aquí salvo al endpoint que elijas.</p>
+    <p class="ai-note mono" data-i18n="ai.ollamaHint">Para Ollama local desde el navegador, arráncalo permitiendo el origen: OLLAMA_ORIGINS="https://apr909.github.io,http://127.0.0.1:4173" ollama serve</p>
+    <div class="ai-settings-row">
+      <button type="button" class="btn-primary ai-save-btn" id="ai-save-settings" data-i18n="ai.save">Guardar</button>
+      <span class="ai-settings-status" id="ai-settings-status" role="status" aria-live="polite"></span>
+    </div>
+  </div>
+
+  <div class="ai-messages" id="ai-messages" role="log" aria-live="polite"></div>
+
+  <form class="ai-form" id="ai-form">
+    <textarea id="ai-input" rows="2" data-i18n-aria="ai.placeholder" placeholder="Ej: corta los silencios, pon un título 'Hola' al principio…"></textarea>
+    <button type="submit" class="btn-primary ai-send-btn" id="ai-send" data-i18n="ai.send">Enviar</button>
+  </form>
+</aside>
 
 <dialog id="shortcuts-dialog" class="shortcuts-dialog" aria-labelledby="shortcuts-title">
   <h2 id="shortcuts-title" data-i18n="shortcuts.title">Atajos de teclado</h2>
