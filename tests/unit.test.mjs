@@ -451,6 +451,29 @@ await checkAsync("dispatchToolCalls executes valid handlers, rejects invalid arg
   assert.equal(out[2].mutated, false);
 });
 
+
+await checkAsync("adjust_color rejects absolute and delta values for the same property", async () => {
+  let applied = 0;
+  const handlers = { adjust_color: async () => { applied++; return { ok: true, mutated: true, summary: "applied" }; } };
+  for (const [key, absolute] of [["brightness", 100], ["contrast", 100], ["saturate", 0]]) {
+    const delta = key + "Delta";
+    const args = { [key]: absolute, [delta]: 0 };
+    const v = validateToolCall("adjust_color", args);
+    assert.equal(v.ok, false);
+    assert.ok(v.error.includes(key) && v.error.includes(delta));
+    const dispatched = await dispatchToolCalls([
+      { id: "conflict", function: { name: "adjust_color", arguments: JSON.stringify(args) } },
+    ], handlers);
+    assert.equal(dispatched.anyMutated, false);
+    assert.equal(dispatched.results[0].ok, false);
+    assert.match(dispatched.results[0].error, /Retry/);
+    assert.equal(validateToolCall("adjust_color", { [key]: absolute }).ok, true);
+    assert.equal(validateToolCall("adjust_color", { [delta]: 10 }).ok, true);
+  }
+  assert.equal(applied, 0);
+  assert.equal(validateToolCall("adjust_color", { contrast: 120, brightnessDelta: 10 }).ok, true);
+});
+
 await checkAsync("callChatCompletions handles tool calls, unsupported-tools errors and auth errors", async () => {
   let capturedHeaders = null;
   const okRes = await callChatCompletions({

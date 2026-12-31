@@ -1494,4 +1494,21 @@ body.nle .btn-zoom { min-width: 22px; padding-left: 6px; padding-right: 6px; }
     max-width: none;
     height: min(68vh, 520px);
   }
+  body.nle.ai-open .timeline-toolbar {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(min(68vh, 520px) + 12px);
+    z-index: 46;
+    height: 40px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 4px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    background: var(--nle-panel, #222);
+    border: 1px solid var(--line, rgba(255,255,255,0.12));
+    border-radius: 8px;
+  }
+  body.nle.ai-open .timeline-toolbar > * { flex-shrink: 0; }
 }
